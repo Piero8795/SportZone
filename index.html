@@ -147,6 +147,24 @@
     .modal-body { padding: 20px; overflow-y: auto; flex: 1; -webkit-overflow-scrolling: touch; }
     .modal-footer { padding: 16px 20px; border-top: 1px solid var(--border); }
 
+    /* ---- PROFILS ---- */
+    .profile-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 12px; border-radius: 12px; background: var(--bg3);
+    }
+    .profile-row.active { outline: 1.5px solid var(--accent); }
+    .profile-row-main { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; cursor: pointer; }
+    .profile-avatar {
+      width: 34px; height: 34px; border-radius: 50%; background: rgba(var(--accent-rgb),0.18); color: var(--accent);
+      display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 15px; flex-shrink: 0;
+    }
+    .profile-name { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .profile-tag { font-size: 10px; font-weight: 700; color: var(--accent); text-transform: uppercase; letter-spacing: 0.4px; }
+    .profile-delete-btn {
+      background: transparent; border: none; color: var(--text2); font-size: 15px; padding: 6px; cursor: pointer; flex-shrink: 0;
+    }
+    .profile-delete-btn:active { opacity: 0.5; }
+
     /* ---- HOME VIEW ---- */
     .home-hero { padding: 60px 20px 24px; position: relative; overflow: hidden; }
     .home-hero::before {
@@ -596,7 +614,8 @@
         <button class="btn btn-secondary btn-sm" id="merge-exercise-btn" style="display:none;margin-top:8px;width:100%" onclick="openMergeExerciseModal()">🔀 Fusionner avec un autre exercice</button>
       </div>
       <div class="chart-container" id="chart-wrapper" style="display:none">
-        <div class="card-title" style="margin-bottom:12px">Poids max par séance</div>
+        <div class="card-title" style="margin-bottom:2px">Poids max &amp; force estimée</div>
+        <div style="font-size:11px;color:var(--text2);margin-bottom:12px">1RM estimé (formule d'Epley) : la vraie tendance de force, indépendante du nombre de reps du jour</div>
         <canvas id="progress-chart" height="180"></canvas>
       </div>
       <p class="section-title" id="pr-title" style="display:none">Records personnels</p>
@@ -618,6 +637,9 @@
       <div style="display:flex;justify-content:flex-end;gap:8px;margin:0 20px 18px">
         <button class="btn-icon" onclick="openShareQR()" title="Partager l'appli (QR code)">
           <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path stroke-linecap="round" d="M14 14h3v3h-3zM20 14v3M14 20h3M20 20v.01"/></svg>
+        </button>
+        <button class="btn-icon" onclick="openProfilesModal()" title="Changer / gérer les profils">
+          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20a3 3 0 00-3-3H10a3 3 0 00-3 3M12 14a3.5 3.5 0 100-7 3.5 3.5 0 000 7z"/><path stroke-linecap="round" stroke-linejoin="round" d="M21 20a3 3 0 00-2.3-2.91M18 7.13a3.5 3.5 0 010 6.75"/></svg>
         </button>
         <button class="btn-icon" onclick="editUserName()" title="Changer le prénom affiché">
           <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
@@ -1154,6 +1176,27 @@
   </div>
 </div>
 
+<!-- MODAL: Profils (multi-utilisateurs sur le même appareil) -->
+<div class="modal-overlay" id="modal-profiles">
+  <div class="modal">
+    <div class="modal-handle"></div>
+    <div class="modal-header">
+      <h3>Profils</h3>
+      <button class="btn-icon" onclick="closeModal('modal-profiles')">
+        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <p style="font-size:13px;color:var(--text2);margin-bottom:16px;line-height:1.5">Chaque profil a ses propres séances, templates et réglages sur cet appareil — pratique si vous êtes plusieurs à utiliser le même téléphone. Touche un profil pour basculer dessus.</p>
+      <div id="profiles-list" style="display:flex;flex-direction:column;gap:8px;margin-bottom:20px"></div>
+      <div style="display:flex;gap:8px">
+        <input type="text" class="form-input" id="new-profile-name" placeholder="Prénom du nouveau profil" style="flex:1">
+        <button class="btn btn-primary btn-sm" onclick="addProfile()">+ Créer</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- REST TIMER -->
 <div class="rest-timer" id="rest-timer" hidden>
   <div class="rest-timer-time" id="rest-timer-time">02:00</div>
@@ -1211,6 +1254,119 @@ let timerInterval = null;
 let timerStart = null;
 let currentTemplateEdit = null;
 let progressChart = null;
+
+// ==================== PROFILS (1 téléphone, plusieurs utilisateurs) ====================
+// Chaque profil a ses propres données, totalement cloisonnées : toutes les clés
+// localStorage "par utilisateur" (base de séances, objectifs, thème, prénom...)
+// sont préfixées par l'id du profil actif via PK(). Seules `fittrack_profiles`
+// (liste des profils) et `fittrack_active_profile` (id du profil actif) restent
+// globales à l'appareil, non préfixées.
+let activeProfileId = null;
+
+function loadProfiles() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('fittrack_profiles'));
+    if (Array.isArray(raw) && raw.length) return raw;
+  } catch(e) {}
+  return [];
+}
+
+function saveProfiles(list) {
+  localStorage.setItem('fittrack_profiles', JSON.stringify(list));
+}
+
+// Clé locale à cet appareil, préfixée par le profil actuellement actif.
+function PK(key) {
+  return 'pf_' + activeProfileId + '_' + key;
+}
+
+function genProfileId() {
+  return 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+}
+
+// Anciennes clés (avant le multi-profil) : utilisées une seule fois pour copier
+// (jamais supprimer) les données existantes dans le tout premier profil créé
+// automatiquement, afin qu'un utilisateur déjà en place ne perde rien.
+const LEGACY_PROFILE_KEYS = ['fittrack_db', 'fittrack_weekly_goal', 'fittrack_weekly_goal_strength',
+  'fittrack_weekly_goal_cardio', 'fittrack_reminder_days', 'fittrack_training_days',
+  'fittrack_weekly_plan', 'fittrack_rest_enabled', 'fittrack_rest_duration',
+  'fittrack_theme', 'fittrack_username'];
+
+function initProfiles() {
+  let profiles = loadProfiles();
+  if (!profiles.length) {
+    const defaultId = 'default';
+    LEGACY_PROFILE_KEYS.forEach(k => {
+      const v = localStorage.getItem(k);
+      if (v !== null) localStorage.setItem('pf_' + defaultId + '_' + k, v);
+    });
+    profiles = [{ id: defaultId, name: localStorage.getItem('fittrack_username') || 'Profil 1', createdAt: new Date().toISOString() }];
+    saveProfiles(profiles);
+    localStorage.setItem('fittrack_active_profile', defaultId);
+  }
+  let active = localStorage.getItem('fittrack_active_profile');
+  if (!active || !profiles.some(p => p.id === active)) {
+    active = profiles[0].id;
+    localStorage.setItem('fittrack_active_profile', active);
+  }
+  activeProfileId = active;
+}
+
+function switchProfile(id) {
+  if (id === activeProfileId) { closeModal('modal-profiles'); return; }
+  if (activeSession) { showToast('Termine ta séance avant de changer de profil'); return; }
+  localStorage.setItem('fittrack_active_profile', id);
+  location.reload();
+}
+
+function addProfile() {
+  const input = document.getElementById('new-profile-name');
+  const name = (input.value || '').trim();
+  if (!name) { showToast('Donne un prénom au profil'); return; }
+  const profiles = loadProfiles();
+  const id = genProfileId();
+  profiles.push({ id, name, createdAt: new Date().toISOString() });
+  saveProfiles(profiles);
+  // Le prénom affiché à l'accueil de ce nouveau profil démarre aligné sur son nom
+  // (modifiable ensuite séparément via "Changer le prénom affiché").
+  localStorage.setItem('pf_' + id + '_fittrack_username', name);
+  input.value = '';
+  renderProfilesList();
+  showToast('Profil créé !');
+}
+
+function deleteProfile(id) {
+  const profiles = loadProfiles();
+  if (profiles.length <= 1) { showToast('Impossible de supprimer le dernier profil'); return; }
+  if (id === activeProfileId) { showToast('Change de profil avant de supprimer celui-ci'); return; }
+  const p = profiles.find(x => x.id === id);
+  if (!confirm(`Supprimer le profil "${p ? p.name : ''}" et toutes ses données ?`)) return;
+  LEGACY_PROFILE_KEYS.forEach(k => localStorage.removeItem('pf_' + id + '_' + k));
+  try { indexedDB.deleteDatabase('fittrack_backup_' + id); } catch(e) {}
+  saveProfiles(profiles.filter(x => x.id !== id));
+  renderProfilesList();
+  showToast('Profil supprimé');
+}
+
+function renderProfilesList() {
+  const el = document.getElementById('profiles-list');
+  if (!el) return;
+  const profiles = loadProfiles();
+  el.innerHTML = profiles.map(p => `
+    <div class="profile-row ${p.id === activeProfileId ? 'active' : ''}">
+      <div class="profile-row-main" onclick="switchProfile('${p.id}')">
+        <span class="profile-avatar">${(p.name || '?').trim().charAt(0).toUpperCase()}</span>
+        <span class="profile-name">${p.name}${p.id === activeProfileId ? ' <span class="profile-tag">actif</span>' : ''}</span>
+      </div>
+      ${profiles.length > 1 && p.id !== activeProfileId ? `<button class="profile-delete-btn" onclick="deleteProfile('${p.id}')" title="Supprimer ce profil">✕</button>` : ''}
+    </div>
+  `).join('');
+}
+
+function openProfilesModal() {
+  renderProfilesList();
+  openModal('modal-profiles');
+}
 
 // Deux noms d'exercice tapés avec une casse ou des accents différents
 // ("Développé couché" / "développé couché" / "DEVELOPPE COUCHE") doivent être
@@ -1382,7 +1538,7 @@ function setExerciseGroupOverride(name, group) {
 
 function loadDB() {
   try {
-    const d = localStorage.getItem('fittrack_db');
+    const d = localStorage.getItem(PK('fittrack_db'));
     if (d) db = JSON.parse(d);
   } catch(e) {}
   // Migration douce pour les bases existantes sans ces champs
@@ -1402,7 +1558,7 @@ function loadDB() {
 }
 
 function saveDB() {
-  localStorage.setItem('fittrack_db', JSON.stringify(db));
+  localStorage.setItem(PK('fittrack_db'), JSON.stringify(db));
 }
 
 // ==================== NAVIGATION ====================
@@ -1682,11 +1838,11 @@ const WEEKLY_GOAL_DEFAULT_CARDIO = 2;
 
 function getWeeklyGoal(type) {
   const key = type === 'cardio' ? 'fittrack_weekly_goal_cardio' : 'fittrack_weekly_goal_strength';
-  const v = parseInt(localStorage.getItem(key));
+  const v = parseInt(localStorage.getItem(PK(key)));
   if (v > 0) return v;
   if (type !== 'cardio') {
     // Migration depuis l'ancien objectif unique, avant la séparation renfo/cardio
-    const legacy = parseInt(localStorage.getItem('fittrack_weekly_goal'));
+    const legacy = parseInt(localStorage.getItem(PK('fittrack_weekly_goal')));
     if (legacy > 0) return legacy;
   }
   return type === 'cardio' ? WEEKLY_GOAL_DEFAULT_CARDIO : WEEKLY_GOAL_DEFAULT_STRENGTH;
@@ -1709,8 +1865,8 @@ function saveWeeklyGoalModal() {
     showToast('Entre un nombre entre 1 et 14 pour chaque objectif');
     return;
   }
-  localStorage.setItem('fittrack_weekly_goal_strength', String(ns));
-  localStorage.setItem('fittrack_weekly_goal_cardio', String(nc));
+  localStorage.setItem(PK('fittrack_weekly_goal_strength'), String(ns));
+  localStorage.setItem(PK('fittrack_weekly_goal_cardio'), String(nc));
   closeModal('modal-edit-goal');
   renderHome();
 }
@@ -1757,7 +1913,7 @@ function goalIntensity(count, goal) {
 // Purement local : affiché quand on rouvre l'appli après une pause, pas de
 // vraie notification push (non fiable sur PWA iOS sans backend).
 function getReminderThreshold() {
-  const v = parseInt(localStorage.getItem('fittrack_reminder_days'));
+  const v = parseInt(localStorage.getItem(PK('fittrack_reminder_days')));
   return v > 0 ? v : 3;
 }
 
@@ -1767,7 +1923,7 @@ function editReminderThreshold() {
   if (input === null) return;
   const n = parseInt(input);
   if (!n || n < 1 || n > 30) { showToast('Entre un nombre entre 1 et 30'); return; }
-  localStorage.setItem('fittrack_reminder_days', String(n));
+  localStorage.setItem(PK('fittrack_reminder_days'), String(n));
   renderHome();
   showToast('Rappel mis à jour !');
 }
@@ -1798,7 +1954,7 @@ const DAY_TYPE_LABELS = { none: 'Repos', strength: 'Renfo', cardio: 'Cardio', bo
 // en douceur les utilisateurs qui avaient déjà choisi leurs jours.
 function getTrainingDays() {
   try {
-    const raw = JSON.parse(localStorage.getItem('fittrack_training_days'));
+    const raw = JSON.parse(localStorage.getItem(PK('fittrack_training_days')));
     if (Array.isArray(raw)) return raw;
   } catch(e) {}
   return [0,1,2,3,4]; // par défaut : lundi à vendredi
@@ -1806,7 +1962,7 @@ function getTrainingDays() {
 
 function getWeeklyTypePlan() {
   try {
-    const raw = JSON.parse(localStorage.getItem('fittrack_weekly_plan'));
+    const raw = JSON.parse(localStorage.getItem(PK('fittrack_weekly_plan')));
     if (raw && typeof raw === 'object') return raw;
   } catch(e) {}
   // Migration depuis l'ancien réglage "jours d'entraînement"
@@ -1817,7 +1973,7 @@ function getWeeklyTypePlan() {
 }
 
 function setWeeklyTypePlan(plan) {
-  localStorage.setItem('fittrack_weekly_plan', JSON.stringify(plan));
+  localStorage.setItem(PK('fittrack_weekly_plan'), JSON.stringify(plan));
 }
 
 function cycleDayType(dow) {
@@ -2856,21 +3012,21 @@ let sessionRestEnabled = true;
 let sessionRestDuration = 120;
 
 function loadRestPrefs() {
-  const storedEnabled = localStorage.getItem('fittrack_rest_enabled');
-  const storedDuration = parseInt(localStorage.getItem('fittrack_rest_duration'));
+  const storedEnabled = localStorage.getItem(PK('fittrack_rest_enabled'));
+  const storedDuration = parseInt(localStorage.getItem(PK('fittrack_rest_duration')));
   sessionRestEnabled = storedEnabled === null ? true : storedEnabled === '1';
   sessionRestDuration = REST_DURATION_PRESETS.includes(storedDuration) ? storedDuration : 120;
 }
 
 function toggleRestEnabled() {
   sessionRestEnabled = !sessionRestEnabled;
-  localStorage.setItem('fittrack_rest_enabled', sessionRestEnabled ? '1' : '0');
+  localStorage.setItem(PK('fittrack_rest_enabled'), sessionRestEnabled ? '1' : '0');
   renderRestOptions();
 }
 
 function setRestDuration(sec) {
   sessionRestDuration = sec;
-  localStorage.setItem('fittrack_rest_duration', String(sec));
+  localStorage.setItem(PK('fittrack_rest_duration'), String(sec));
   renderRestOptions();
 }
 
@@ -3474,6 +3630,14 @@ function renderManageExercisesList() {
   }).join('');
 }
 
+// Estimation de la force max théorique (1RM) à partir d'une série sous-maximale,
+// formule d'Epley — standard et suffisamment fiable dans la plage de reps utilisée
+// ici (8-12) : 1RM ≈ poids × (1 + reps/30).
+function estimate1RM(weight, reps) {
+  if (!weight || !reps) return 0;
+  return weight * (1 + reps / 30);
+}
+
 function renderProgressChart() {
   const name = document.getElementById('progress-exercise-select').value;
   const wrapper = document.getElementById('chart-wrapper');
@@ -3489,7 +3653,8 @@ function renderProgressChart() {
       if (!working.length) return;
       const maxW = Math.max(...working.map(st=>parseFloat(st.weight)||0));
       const maxVol = working.reduce((a,st)=>a+(parseFloat(st.weight)||0)*(parseInt(st.reps)||0),0);
-      points.push({ date: s.date, weight: maxW, volume: maxVol });
+      const est1RM = Math.max(...working.map(st => estimate1RM(parseFloat(st.weight)||0, parseInt(st.reps)||0)));
+      points.push({ date: s.date, weight: maxW, volume: maxVol, est1RM: Math.round(est1RM * 10) / 10 });
     });
 
   if (!points.length) { wrapper.style.display = 'none'; return; }
@@ -3497,6 +3662,7 @@ function renderProgressChart() {
 
   const labels = points.map(p => new Date(p.date).toLocaleDateString('fr-FR', {day:'numeric',month:'short'}));
   const data = points.map(p => p.weight);
+  const est1RMData = points.map(p => p.est1RM);
 
   if (progressChart) progressChart.destroy();
   const ctx = document.getElementById('progress-chart').getContext('2d');
@@ -3514,19 +3680,33 @@ function renderProgressChart() {
         pointRadius: 5,
         tension: 0.35,
         fill: true
+      }, {
+        label: '1RM estimé (kg)',
+        data: est1RMData,
+        borderColor: '#ff6b35',
+        backgroundColor: 'rgba(255,107,53,0.08)',
+        borderWidth: 2,
+        borderDash: [5, 4],
+        pointBackgroundColor: '#ff6b35',
+        pointRadius: 4,
+        tension: 0.35,
+        fill: false
       }]
     },
     options: {
       responsive: true,
       plugins: {
-        legend: { display: false },
+        legend: {
+          display: true,
+          labels: { color: '#888', font: { size: 11 }, usePointStyle: true, boxWidth: 8 }
+        },
         tooltip: {
           backgroundColor: '#1a1a1a',
           borderColor: '#2a2a2a',
           borderWidth: 1,
           titleColor: '#f0f0f0',
-          bodyColor: '#00e676',
-          callbacks: { label: ctx => ctx.parsed.y + ' kg' }
+          bodyColor: '#f0f0f0',
+          callbacks: { label: ctx => ctx.dataset.label + ' : ' + ctx.parsed.y + ' kg' }
         }
       },
       scales: {
@@ -4095,7 +4275,9 @@ function downloadBlob(blob, filename) {
 // Filet de sécurité en plus du localStorage : à chaque séance enregistrée, on
 // garde aussi une copie dans IndexedDB (stockage séparé, moins souvent purgé
 // par le navigateur/iOS que le localStorage).
-const BACKUP_DB_NAME = 'fittrack_backup';
+// Nom de la base scindé par profil, pour que la sauvegarde auto d'un profil ne
+// se mélange jamais avec celle d'un autre sur le même appareil.
+function getBackupDBName() { return 'fittrack_backup_' + activeProfileId; }
 const BACKUP_STORE = 'snapshots';
 const BACKUP_KEEP = 20;
 let backupDBPromise = null;
@@ -4104,7 +4286,7 @@ function openBackupDB() {
   if (!backupDBPromise) {
     backupDBPromise = new Promise((resolve, reject) => {
       if (!('indexedDB' in window)) { reject(new Error('IndexedDB indisponible')); return; }
-      const req = indexedDB.open(BACKUP_DB_NAME, 1);
+      const req = indexedDB.open(getBackupDBName(), 1);
       req.onupgradeneeded = () => {
         const idb = req.result;
         if (!idb.objectStoreNames.contains(BACKUP_STORE)) {
@@ -4200,9 +4382,9 @@ function applyTheme(theme) {
 }
 
 function toggleTheme() {
-  const current = localStorage.getItem('fittrack_theme') || 'dark';
+  const current = localStorage.getItem(PK('fittrack_theme')) || 'dark';
   const next = current === 'dark' ? 'light' : 'dark';
-  localStorage.setItem('fittrack_theme', next);
+  localStorage.setItem(PK('fittrack_theme'), next);
   applyTheme(next);
 }
 
@@ -4211,16 +4393,20 @@ function toggleTheme() {
 // d'autre (ex: la compagne de Piero) utilise l'appli sur le même téléphone/tablette.
 function applyUserName() {
   const el = document.getElementById('greeting-name');
-  if (el) el.textContent = localStorage.getItem('fittrack_username') || 'Piero';
+  if (el) el.textContent = localStorage.getItem(PK('fittrack_username')) || 'Piero';
 }
 
 function editUserName() {
-  const current = localStorage.getItem('fittrack_username') || 'Piero';
+  const current = localStorage.getItem(PK('fittrack_username')) || 'Piero';
   const input = prompt('Quel prénom afficher sur l\'accueil ?', current);
   if (input === null) return;
   const name = input.trim();
   if (!name) { showToast('Le prénom ne peut pas être vide'); return; }
-  localStorage.setItem('fittrack_username', name);
+  localStorage.setItem(PK('fittrack_username'), name);
+  // On garde le nom du profil (liste des profils) synchronisé avec le prénom affiché.
+  const profiles = loadProfiles();
+  const p = profiles.find(x => x.id === activeProfileId);
+  if (p) { p.name = name; saveProfiles(profiles); }
   applyUserName();
   showToast('Prénom mis à jour !');
 }
@@ -4248,7 +4434,8 @@ function handleQuickLaunch() {
 }
 
 // ==================== INIT ====================
-applyTheme(localStorage.getItem('fittrack_theme') || 'dark');
+initProfiles(); // doit tourner avant tout accès aux clés localStorage préfixées par profil
+applyTheme(localStorage.getItem(PK('fittrack_theme')) || 'dark');
 applyUserName();
 loadDB();
 loadRestPrefs();
