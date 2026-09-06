@@ -431,7 +431,7 @@
     .exercise-block.superset .exercise-header { border-left: 3px solid var(--accent2); }
     .superset-badge { display: inline-block; font-size: 10px; font-weight: 700; color: var(--accent2); background: rgba(255,107,53,0.15); border-radius: 6px; padding: 2px 6px; margin-left: 6px; vertical-align: middle; }
 
-    /* Séance de confirmation (14 reps atteintes, avant passage à +2kg) */
+    /* Séance de confirmation (REP_HIGH reps atteintes, avant passage à la surcharge) */
     .exercise-block.confirm-round .exercise-header,
     .exercise-block.confirm-round .sets-table { border-color: #ffb300; }
     .exercise-block.confirm-round .exercise-header { border-left: 3px solid #ffb300; background: rgba(255,179,0,0.08); }
@@ -443,6 +443,7 @@
     .fixed-badge { display: inline-block; font-size: 10px; font-weight: 700; color: var(--text2); background: var(--bg3); border-radius: 6px; padding: 2px 6px; margin-left: 6px; vertical-align: middle; }
     .mode-toggle-btn { background: var(--bg3); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 12px; font-weight: 700; color: var(--text2); cursor: pointer; }
     .mode-toggle-btn.fixed { background: rgba(136,136,136,0.15); color: var(--text); border-color: var(--text2); }
+    .mode-toggle-btn.selected { background: rgba(var(--accent-rgb),0.15); color: var(--accent); border-color: var(--accent); }
 
     /* Volume par groupe musculaire */
     .vol-bar-row { margin-bottom: 10px; }
@@ -772,7 +773,7 @@
           </div>
           <div>
             <label class="form-label">Reps</label>
-            <input class="form-input" id="tmpl-reps" type="number" inputmode="numeric" placeholder="10" min="1" max="100">
+            <input class="form-input" id="tmpl-reps" type="number" inputmode="numeric" placeholder="8" min="1" max="100">
           </div>
           <div>
             <label class="form-label">Poids (kg)</label>
@@ -782,9 +783,19 @@
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;padding:10px 12px;background:var(--bg3);border-radius:10px">
           <div style="padding-right:10px">
             <div style="font-size:13px;font-weight:600">Mode de progression</div>
-            <div style="font-size:11px;color:var(--text2)" id="tmpl-mode-desc">Progressif : reps 10→14 puis +2 kg</div>
+            <div style="font-size:11px;color:var(--text2)" id="tmpl-mode-desc">Progressif : reps 8→12 puis +2 kg</div>
           </div>
           <button type="button" class="mode-toggle-btn" id="tmpl-mode-btn" onclick="toggleTmplMode()">🔁 Progressif</button>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;padding:10px 12px;background:var(--bg3);border-radius:10px" id="tmpl-increment-row">
+          <div style="padding-right:10px">
+            <div style="font-size:13px;font-weight:600">Surcharge</div>
+            <div style="font-size:11px;color:var(--text2)">Poids ajouté une fois les 12 reps confirmées</div>
+          </div>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="mode-toggle-btn" id="tmpl-increment-1-btn" onclick="setTmplIncrement(1)">+1 kg</button>
+            <button type="button" class="mode-toggle-btn" id="tmpl-increment-2-btn" onclick="setTmplIncrement(2)">+2 kg</button>
+          </div>
         </div>
         <div style="display:flex;gap:8px">
           <button class="btn btn-secondary btn-sm btn-full" id="tmpl-add-btn" onclick="addExerciseToTemplate()">+ Ajouter l'exercice</button>
@@ -1981,8 +1992,8 @@ function startQuickRepeat() {
       let sets = ex.sets
         .filter(s => s.weight || s.reps)
         .map(s => ({ weight: s.weight, reps: s.reps, warmup: !!s.warmup, done: false }));
-      if (!sets.length) sets = [{ weight: '', reps: '10', done: false }];
-      return { name: ex.name, progression: ex.progression, supersetId: ex.supersetId, sets };
+      if (!sets.length) sets = [{ weight: '', reps: String(REP_LOW), done: false }];
+      return { name: ex.name, progression: ex.progression, increment: ex.increment, supersetId: ex.supersetId, sets };
     })
   };
   closeModal('modal-start');
@@ -2038,9 +2049,16 @@ function getLastExerciseData(exerciseName) {
   return getExerciseHistory(exerciseName, 1)[0] || null;
 }
 
+// Bornes de la fourchette de reps du mode "Progressif" : les reps montent de
+// REP_LOW à REP_HIGH (une fois REP_HIGH atteint, séance de confirmation au
+// même poids, puis surcharge + retour à REP_LOW). Changer ces deux valeurs
+// suffit à faire évoluer tout le schéma de progression.
+const REP_LOW = 8;
+const REP_HIGH = 12;
+
 // Petit historique visuel (✅/▫️) des N dernières séances où l'exercice a été
-// fait à 14 reps ou plus — utilisé pendant la séance de confirmation pour voir
-// la progression d'un coup d'œil. Retourne du plus ancien au plus récent.
+// fait à REP_HIGH reps ou plus — utilisé pendant la séance de confirmation
+// pour voir la progression d'un coup d'œil. Retourne du plus ancien au plus récent.
 function getRepLadderHistory(exerciseName, limit) {
   const hist = getExerciseHistory(exerciseName, limit);
   return hist.reverse().map(sets => {
@@ -2050,16 +2068,18 @@ function getRepLadderHistory(exerciseName, limit) {
     working.forEach(s => { const r = parseInt(s.reps) || 0; counts[r] = (counts[r]||0) + 1; });
     let bestReps = 0, bestCount = 0;
     Object.entries(counts).forEach(([r,c]) => { if (c > bestCount) { bestCount = c; bestReps = parseInt(r); } });
-    return bestReps >= 14;
+    return bestReps >= REP_HIGH;
   });
 }
 
-// Progression suggérée : les reps montent de 1 à chaque séance (10→11→12→13→14).
-// Une fois 14 reps atteintes, l'exercice est reproposé une seconde fois au même
-// poids à 14 reps (séance de confirmation, mise en évidence dans l'UI) — ce n'est
-// qu'une fois ces 14 reps confirmées deux séances de suite que le poids monte de
-// 2 kg et que les reps repartent à 10.
-function suggestNextTarget(history) {
+// Progression suggérée : les reps montent de 1 à chaque séance (REP_LOW→…→REP_HIGH).
+// Une fois REP_HIGH reps atteintes, l'exercice est reproposé une seconde fois au
+// même poids à REP_HIGH reps (séance de confirmation, mise en évidence dans l'UI)
+// — ce n'est qu'une fois ces reps confirmées deux séances de suite que le poids
+// monte (de `increment` kg, réglable par exercice dans le template — 2 kg par
+// défaut) et que les reps repartent à REP_LOW.
+function suggestNextTarget(history, increment) {
+  const inc = increment || 2;
   // history = [dernière séance, avant-dernière séance] (séries de travail déjà
   // filtrées hors échauffement), la plus récente en premier
   const modeOf = (sets) => {
@@ -2081,15 +2101,15 @@ function suggestNextTarget(history) {
   const last = history && history.length ? modeOf(history[0]) : null;
   if (!last) return null;
 
-  if (last.reps >= 14) {
+  if (last.reps >= REP_HIGH) {
     const prev = history[1] ? modeOf(history[1]) : null;
-    const confirmedTwice = prev && prev.reps >= 14 && prev.weight === last.weight;
+    const confirmedTwice = prev && prev.reps >= REP_HIGH && prev.weight === last.weight;
     if (confirmedTwice) {
-      const newWeight = last.weight > 0 ? Number((last.weight + 2).toFixed(2)) : last.weight;
-      return { weight: newWeight, reps: 10, confirming: false };
+      const newWeight = last.weight > 0 ? Number((last.weight + inc).toFixed(2)) : last.weight;
+      return { weight: newWeight, reps: REP_LOW, confirming: false };
     }
-    // Première fois à 14 reps à ce poids : on repropose la même charge pour confirmer
-    return { weight: last.weight, reps: 14, confirming: true };
+    // Première fois à REP_HIGH reps à ce poids : on repropose la même charge pour confirmer
+    return { weight: last.weight, reps: REP_HIGH, confirming: true, increment: inc };
   }
   return { weight: last.weight, reps: last.reps + 1, confirming: false };
 }
@@ -2112,13 +2132,13 @@ function buildSetsFromTemplate(ex, history) {
 
   if (!isFixed) {
     const workHistory = (history || []).map(workingSetsOf);
-    const suggestion = suggestNextTarget(workHistory);
+    const suggestion = suggestNextTarget(workHistory, isObj ? ex.increment : null);
     if (suggestion) {
       const setCount = (workHistory[0] && workHistory[0].length) || count;
       return Array.from({length: setCount}, () => ({ weight: String(suggestion.weight), reps: String(suggestion.reps), done: false }));
     }
   }
-  return Array.from({length: count}, () => ({ weight: defWeight, reps: defReps || '10', done: false }));
+  return Array.from({length: count}, () => ({ weight: defWeight, reps: defReps || String(REP_LOW), done: false }));
 }
 
 // Synchronise les valeurs par défaut du template (séries/reps/poids) avec la
@@ -2137,7 +2157,7 @@ function syncTemplateWithSession(session) {
     const tmplEx = tmpl.exercises.find(e => typeof e === 'object' && sameExercise(e.name, ex.name));
     if (!tmplEx || tmplEx.progression === false) return;
     const history = getExerciseHistory(ex.name, 2).map(workingSetsOf);
-    const suggestion = suggestNextTarget(history);
+    const suggestion = suggestNextTarget(history, tmplEx.increment);
     if (!suggestion) return;
     const setCount = (history[0] && history[0].length) || parseInt(tmplEx.defaultSets) || 1;
     tmplEx.defaultSets = setCount;
@@ -2170,10 +2190,12 @@ function confirmStartSession() {
     tmpl.exercises.forEach(ex => {
       const exName = typeof ex === 'object' ? ex.name : ex;
       const isFixed = typeof ex === 'object' && ex.progression === false;
+      const increment = (typeof ex === 'object' && ex.increment) || 2;
       const history = getExerciseHistory(exName, 2);
       activeSession.exercises.push({
         name: exName,
         progression: !isFixed,
+        increment,
         sets: buildSetsFromTemplate(ex, history)
       });
     });
@@ -2202,23 +2224,23 @@ function renderExercises() {
   }
   container.innerHTML = activeSession.exercises.map((ex, ei) => {
     // Cherche les données des 2 dernières séances pour l'affichage "Dernière fois"
-    // et pour savoir si on est sur une séance de confirmation à 14 reps
+    // et pour savoir si on est sur une séance de confirmation à REP_HIGH reps
     const history = getExerciseHistory(ex.name, 2);
     const validLast = workingSetsOf(history[0]);
     const lastHint = validLast && validLast.length
       ? validLast.map((s, i) => `S${i+1}: ${s.weight||'–'} kg × ${s.reps||'–'}`).join(' &nbsp;·&nbsp; ')
       : null;
     const isFixed = ex.progression === false;
-    const suggestion = isFixed ? null : suggestNextTarget(history.map(workingSetsOf));
+    const suggestion = isFixed ? null : suggestNextTarget(history.map(workingSetsOf), ex.increment);
     const isConfirmRound = !!(suggestion && suggestion.confirming);
     const suggestionHint = suggestion
       ? (isConfirmRound
-          ? `🔒 Confirme ces ${suggestion.reps} reps à ${suggestion.weight || '–'} kg → +2 kg la prochaine fois`
+          ? `🔒 Confirme ces ${suggestion.reps} reps à ${suggestion.weight || '–'} kg → +${suggestion.increment || ex.increment || 2} kg la prochaine fois`
           : `Objectif : ${suggestion.weight || '–'} kg × ${suggestion.reps}`)
       : null;
     const ladder = isConfirmRound ? getRepLadderHistory(ex.name, 5) : null;
     const ladderHtml = ladder && ladder.length
-      ? `<div class="rep-ladder"><span class="lbl">14 reps</span>${ladder.map(ok => `<span class="dot ${ok?'ok':''}">${ok?'✓':'·'}</span>`).join('')}</div>`
+      ? `<div class="rep-ladder"><span class="lbl">${REP_HIGH} reps</span>${ladder.map(ok => `<span class="dot ${ok?'ok':''}">${ok?'✓':'·'}</span>`).join('')}</div>`
       : '';
 
     return `
@@ -2312,7 +2334,7 @@ function deleteSet(ei, si) {
   const ex = activeSession.exercises[ei];
   if (!ex) return;
   ex.sets.splice(si, 1);
-  if (!ex.sets.length) ex.sets.push({ weight: '', reps: '10', done: false });
+  if (!ex.sets.length) ex.sets.push({ weight: '', reps: String(REP_LOW), done: false });
   renderExercises();
 }
 
@@ -2445,7 +2467,7 @@ function addExerciseToSession() {
   const suggestion = suggestNextTarget(getExerciseHistory(name, 2).map(workingSetsOf));
   const initialSet = suggestion
     ? { weight: String(suggestion.weight), reps: String(suggestion.reps), done: false }
-    : { weight: '', reps: '10', done: false };
+    : { weight: '', reps: String(REP_LOW), done: false };
   activeSession.exercises.push({ name, sets: [initialSet] });
   closeModal('modal-add-exercise');
   renderExercises();
@@ -3518,25 +3540,38 @@ function renderProgressChart() {
 // ==================== TEMPLATES ====================
 let tempExercises = [];
 let tmplModeFixed = false; // mode choisi pour le PROCHAIN exercice ajouté au template
+let tmplIncrement = 2; // surcharge (kg) choisie pour le PROCHAIN exercice ajouté au template
 
 function toggleTmplMode() {
   tmplModeFixed = !tmplModeFixed;
   updateTmplModeBtn();
 }
 
+function setTmplIncrement(n) {
+  tmplIncrement = n;
+  updateTmplModeBtn();
+}
+
 function updateTmplModeBtn() {
   const btn = document.getElementById('tmpl-mode-btn');
   const desc = document.getElementById('tmpl-mode-desc');
+  const incRow = document.getElementById('tmpl-increment-row');
+  const inc1Btn = document.getElementById('tmpl-increment-1-btn');
+  const inc2Btn = document.getElementById('tmpl-increment-2-btn');
   if (!btn) return;
   if (tmplModeFixed) {
     btn.textContent = '📌 Fixe';
     btn.classList.add('fixed');
     desc.textContent = 'Fixe : mêmes séries/reps/poids à chaque séance, aucune évolution';
+    if (incRow) incRow.style.display = 'none';
   } else {
     btn.textContent = '🔁 Progressif';
     btn.classList.remove('fixed');
-    desc.textContent = 'Progressif : reps 10→14 puis +2 kg';
+    desc.textContent = `Progressif : reps ${REP_LOW}→${REP_HIGH} puis +${tmplIncrement} kg`;
+    if (incRow) incRow.style.display = 'flex';
   }
+  if (inc1Btn) inc1Btn.classList.toggle('selected', tmplIncrement === 1);
+  if (inc2Btn) inc2Btn.classList.toggle('selected', tmplIncrement === 2);
 }
 
 function toggleTempExerciseMode(i) {
@@ -3647,6 +3682,7 @@ function resetTmplAddForm() {
   const cancelBtn = document.getElementById('tmpl-cancel-edit-btn');
   if (cancelBtn) cancelBtn.style.display = 'none';
   tmplModeFixed = false;
+  tmplIncrement = 2;
   updateTmplModeBtn();
 }
 
@@ -3683,8 +3719,8 @@ function editTemplate(id) {
   // Normalise les anciens formats (string → objet), progression = true par défaut
   tempExercises = tmpl.exercises.map(ex =>
     typeof ex === 'string'
-      ? { name: ex, defaultSets: '', defaultReps: '', defaultWeight: '', progression: true }
-      : { progression: true, ...ex }
+      ? { name: ex, defaultSets: '', defaultReps: '', defaultWeight: '', progression: true, increment: 2 }
+      : { progression: true, increment: 2, ...ex }
   );
   resetTmplAddForm();
   document.getElementById('template-name-input').value = tmpl.name;
@@ -3779,7 +3815,7 @@ function addExerciseToTemplate() {
   const sets   = document.getElementById('tmpl-sets').value.trim();
   const reps   = document.getElementById('tmpl-reps').value.trim();
   const weight = document.getElementById('tmpl-weight').value.trim();
-  const entry = { name, defaultSets: sets, defaultReps: reps, defaultWeight: weight, progression: !tmplModeFixed };
+  const entry = { name, defaultSets: sets, defaultReps: reps, defaultWeight: weight, progression: !tmplModeFixed, increment: tmplIncrement };
   if (editingTempIndex !== null) {
     tempExercises[editingTempIndex] = entry;
     showToast('Exercice mis à jour !');
@@ -3801,6 +3837,7 @@ function editTempExercise(i) {
   document.getElementById('tmpl-reps').value = ex.defaultReps || '';
   document.getElementById('tmpl-weight').value = ex.defaultWeight || '';
   tmplModeFixed = ex.progression === false;
+  tmplIncrement = ex.increment || 2;
   updateTmplModeBtn();
   const addBtn = document.getElementById('tmpl-add-btn');
   if (addBtn) addBtn.textContent = '✓ Mettre à jour l\'exercice';
@@ -3833,7 +3870,7 @@ function renderTempExerciseList() {
           <span style="font-size:13px;text-align:center;color:${ex.defaultSets?'var(--text)':'var(--text2)'}">${ex.defaultSets||'–'}</span>
           <span style="font-size:13px;text-align:center;color:${ex.defaultReps?'var(--text)':'var(--text2)'}">${ex.defaultReps||'–'}</span>
           <span style="font-size:13px;text-align:center;color:${ex.defaultWeight?'var(--accent)':'var(--text2)'}">${ex.defaultWeight||'–'}</span>
-          <button onclick="toggleTempExerciseMode(${i})" style="background:none;border:none;cursor:pointer;font-size:15px;line-height:1;text-align:center" title="${isFixed?'Fixe (clique pour rendre progressif)':'Progressif (clique pour fixer)'}">${isFixed ? '📌' : '🔁'}</button>
+          <button onclick="toggleTempExerciseMode(${i})" style="background:none;border:none;cursor:pointer;font-size:15px;line-height:1;text-align:center;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0;gap:1px" title="${isFixed?'Fixe (clique pour rendre progressif)':`Progressif, +${ex.increment||2} kg (clique pour fixer)`}">${isFixed ? '📌' : '🔁'}${!isFixed ? `<span style="font-size:8px;font-weight:700;color:var(--text2)">+${ex.increment||2}</span>` : ''}</button>
           <button onclick="editTempExercise(${i})" style="background:none;border:none;color:var(--text2);cursor:pointer;text-align:center;padding:2px" title="Modifier">
             <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
           </button>
