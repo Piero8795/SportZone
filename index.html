@@ -839,6 +839,11 @@
             <button type="button" class="mode-toggle-btn" id="tmpl-step-10-btn" onclick="setTmplDurationStep(10)">+10 s</button>
           </div>
         </div>
+        <div style="margin-bottom:10px;padding:10px 12px;background:var(--bg3);border-radius:10px">
+          <div style="font-size:13px;font-weight:600;margin-bottom:2px">Repos entre séries</div>
+          <div style="font-size:11px;color:var(--text2);margin-bottom:8px">Par défaut, reprend le réglage global de la séance</div>
+          <div class="tag-list" id="tmpl-rest-options"></div>
+        </div>
         <div style="display:flex;gap:8px">
           <button class="btn btn-secondary btn-sm btn-full" id="tmpl-add-btn" onclick="addExerciseToTemplate()">+ Ajouter l'exercice</button>
           <button class="btn btn-ghost btn-sm" id="tmpl-cancel-edit-btn" style="display:none" onclick="resetTmplAddForm();renderTempExerciseList()">Annuler</button>
@@ -2186,7 +2191,7 @@ function startQuickRepeat() {
           ? { weight: s.weight, duration: s.duration, warmup: !!s.warmup, done: false }
           : { weight: s.weight, reps: s.reps, warmup: !!s.warmup, done: false });
       if (!sets.length) sets = [unit === 'seconds' ? { weight: '', duration: String(DURATION_DEFAULT), done: false } : { weight: '', reps: String(REP_LOW), done: false }];
-      return { name: ex.name, unit, progression: ex.progression, increment: ex.increment, durationStep: ex.durationStep, supersetId: ex.supersetId, sets };
+      return { name: ex.name, unit, progression: ex.progression, increment: ex.increment, durationStep: ex.durationStep, restDuration: ex.restDuration, supersetId: ex.supersetId, sets };
     })
   };
   closeModal('modal-start');
@@ -2471,6 +2476,7 @@ function confirmStartSession() {
       const unit = (typeof ex === 'object' && ex.unit === 'seconds') ? 'seconds' : 'reps';
       const increment = (typeof ex === 'object' && ex.increment) || 2;
       const durationStep = (typeof ex === 'object' && ex.durationStep) || DURATION_STEP_DEFAULT;
+      const restDuration = (typeof ex === 'object' && ex.restDuration != null) ? ex.restDuration : null;
       const history = getExerciseHistory(exName, 2);
       activeSession.exercises.push({
         name: exName,
@@ -2478,6 +2484,7 @@ function confirmStartSession() {
         progression: !isFixed,
         increment,
         durationStep,
+        restDuration,
         sets: buildSetsFromTemplate(ex, history)
       });
     });
@@ -2534,7 +2541,7 @@ function renderExercises() {
     <div class="exercise-block ${ex.supersetId?'superset':''} ${isConfirmRound?'confirm-round':''}">
       <div class="exercise-header">
         <div>
-          <span class="exercise-name">${ex.name}</span>${ex.supersetId ? '<span class="superset-badge">🔗 Superset</span>' : ''}${isFixed ? '<span class="fixed-badge">📌 Fixe</span>' : ''}${isConfirmRound ? '<span class="confirm-badge">🔒 Confirmation</span>' : ''}
+          <span class="exercise-name">${ex.name}</span>${ex.supersetId ? '<span class="superset-badge">🔗 Superset</span>' : ''}${isFixed ? '<span class="fixed-badge">📌 Fixe</span>' : ''}${isConfirmRound ? '<span class="confirm-badge">🔒 Confirmation</span>' : ''}${ex.restDuration != null ? `<span class="fixed-badge">⏸ ${ex.restDuration}s repos</span>` : ''}
           ${lastHint ? `<div style="font-size:11px;color:var(--text2);margin-top:3px">Dernière fois : ${lastHint}</div>` : ''}
           ${suggestionHint ? `<div style="font-size:11px;color:${isConfirmRound?'#ffb300':'var(--accent)'};margin-top:2px;font-weight:600">${suggestionHint}</div>` : ''}
           ${ladderHtml}
@@ -2597,7 +2604,11 @@ function toggleSetDone(ei, si) {
   if (btn) btn.classList.toggle('done', set.done);
   const inputs = document.querySelectorAll(`#set-${ei}-${si} .set-input`);
   inputs.forEach(inp => inp.style.opacity = set.done ? '0.5' : '1');
-  if (set.done && sessionRestEnabled) startRestTimer(sessionRestDuration);
+  if (set.done && sessionRestEnabled) {
+    const ex = activeSession.exercises[ei];
+    const dur = (ex && ex.restDuration != null) ? ex.restDuration : sessionRestDuration;
+    startRestTimer(dur);
+  }
 }
 
 function toggleWarmup(ei, si) {
@@ -3985,6 +3996,27 @@ let tmplModeFixed = false; // mode choisi pour le PROCHAIN exercice ajouté au t
 let tmplIncrement = 2; // surcharge (kg) choisie pour le PROCHAIN exercice ajouté au template
 let tmplUnit = 'reps'; // 'reps' ou 'seconds' — type de série pour le PROCHAIN exercice ajouté
 let tmplDurationStep = DURATION_STEP_DEFAULT; // palier (s) choisi pour le PROCHAIN exercice ajouté
+let tmplRestDuration = null; // repos (s) choisi pour le PROCHAIN exercice ajouté ; null = repos par défaut de la séance
+
+function setTmplRest(sec) {
+  tmplRestDuration = sec;
+  updateTmplModeBtn();
+}
+
+// Repos par défaut sauf réglage explicite : petites pastilles façon "tag",
+// même présentation que le réglage global (modal Nouvelle séance), pour
+// qu'un exercice précis (ex: isolation courte vs squat lourd) ait son propre
+// temps de repos sans devoir changer le réglage global à chaque fois.
+function renderTmplRestOptions() {
+  const wrap = document.getElementById('tmpl-rest-options');
+  if (!wrap) return;
+  const options = [null, ...REST_DURATION_PRESETS];
+  wrap.innerHTML = options.map(sec => {
+    const label = sec === null ? 'Défaut' : sec + 's';
+    const selected = tmplRestDuration === sec;
+    return `<div class="tag" style="cursor:pointer;${selected?'background:var(--accent);color:#000;font-weight:700':''}" onclick="setTmplRest(${sec === null ? 'null' : sec})">${label}</div>`;
+  }).join('');
+}
 
 function toggleTmplMode() {
   tmplModeFixed = !tmplModeFixed;
@@ -4053,6 +4085,7 @@ function updateTmplModeBtn() {
   if (inc2Btn) inc2Btn.classList.toggle('selected', tmplIncrement === 2);
   if (step5Btn) step5Btn.classList.toggle('selected', tmplDurationStep === 5);
   if (step10Btn) step10Btn.classList.toggle('selected', tmplDurationStep === 10);
+  renderTmplRestOptions();
 }
 
 function toggleTempExerciseMode(i) {
@@ -4168,6 +4201,7 @@ function resetTmplAddForm() {
   tmplIncrement = 2;
   tmplUnit = 'reps';
   tmplDurationStep = DURATION_STEP_DEFAULT;
+  tmplRestDuration = null;
   updateTmplModeBtn();
 }
 
@@ -4204,8 +4238,8 @@ function editTemplate(id) {
   // Normalise les anciens formats (string → objet), progression = true par défaut
   tempExercises = tmpl.exercises.map(ex =>
     typeof ex === 'string'
-      ? { name: ex, unit: 'reps', defaultSets: '', defaultReps: '', defaultWeight: '', progression: true, increment: 2 }
-      : { progression: true, increment: 2, unit: 'reps', ...ex }
+      ? { name: ex, unit: 'reps', defaultSets: '', defaultReps: '', defaultWeight: '', progression: true, increment: 2, restDuration: null }
+      : { progression: true, increment: 2, unit: 'reps', restDuration: null, ...ex }
   );
   resetTmplAddForm();
   document.getElementById('template-name-input').value = tmpl.name;
@@ -4301,8 +4335,8 @@ function addExerciseToTemplate() {
   const repsOrDuration = document.getElementById('tmpl-reps').value.trim();
   const weight = document.getElementById('tmpl-weight').value.trim();
   const entry = tmplUnit === 'seconds'
-    ? { name, unit: 'seconds', defaultSets: sets, defaultDuration: repsOrDuration, defaultWeight: weight, progression: !tmplModeFixed, durationStep: tmplDurationStep }
-    : { name, unit: 'reps', defaultSets: sets, defaultReps: repsOrDuration, defaultWeight: weight, progression: !tmplModeFixed, increment: tmplIncrement };
+    ? { name, unit: 'seconds', defaultSets: sets, defaultDuration: repsOrDuration, defaultWeight: weight, progression: !tmplModeFixed, durationStep: tmplDurationStep, restDuration: tmplRestDuration }
+    : { name, unit: 'reps', defaultSets: sets, defaultReps: repsOrDuration, defaultWeight: weight, progression: !tmplModeFixed, increment: tmplIncrement, restDuration: tmplRestDuration };
   if (editingTempIndex !== null) {
     tempExercises[editingTempIndex] = entry;
     showToast('Exercice mis à jour !');
@@ -4327,6 +4361,7 @@ function editTempExercise(i) {
   tmplModeFixed = ex.progression === false;
   tmplIncrement = ex.increment || 2;
   tmplDurationStep = ex.durationStep || DURATION_STEP_DEFAULT;
+  tmplRestDuration = (ex.restDuration !== undefined && ex.restDuration !== null) ? ex.restDuration : null;
   updateTmplModeBtn();
   const addBtn = document.getElementById('tmpl-add-btn');
   if (addBtn) addBtn.textContent = '✓ Mettre à jour l\'exercice';
@@ -4360,9 +4395,10 @@ function renderTempExerciseList() {
           ? 'Fixe (clique pour rendre progressif)'
           : (isDuration ? `Progressif, +${ex.durationStep||DURATION_STEP_DEFAULT}s (clique pour fixer)` : `Progressif, +${ex.increment||2} kg (clique pour fixer)`);
         const modeSub = isDuration ? `+${ex.durationStep||DURATION_STEP_DEFAULT}s` : `+${ex.increment||2}`;
+        const hasCustomRest = ex.restDuration !== undefined && ex.restDuration !== null;
         return `
         <div style="display:grid;grid-template-columns:1fr 36px 36px 48px 40px 28px 28px;gap:0;padding:8px 10px;border-top:1px solid var(--border);align-items:center;${isEditing?'background:rgba(0,230,118,0.08)':''}">
-          <span style="font-size:13px;font-weight:600">${ex.name}${isDuration?'<span style="font-size:10px;color:var(--text2);margin-left:4px">⏱</span>':''}</span>
+          <span style="font-size:13px;font-weight:600">${ex.name}${isDuration?'<span style="font-size:10px;color:var(--text2);margin-left:4px">⏱</span>':''}${hasCustomRest?`<span style="font-size:10px;color:var(--text2);margin-left:4px">⏸${ex.restDuration}s</span>`:''}</span>
           <span style="font-size:13px;text-align:center;color:${ex.defaultSets?'var(--text)':'var(--text2)'}">${ex.defaultSets||'–'}</span>
           <span style="font-size:13px;text-align:center;color:${hasRepsOrDuration?'var(--text)':'var(--text2)'}">${repsOrDurationVal}</span>
           <span style="font-size:13px;text-align:center;color:${ex.defaultWeight?'var(--accent)':'var(--text2)'}">${ex.defaultWeight||'–'}</span>
