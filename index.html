@@ -449,7 +449,7 @@
     .exercise-block.superset .exercise-header { border-left: 3px solid var(--accent2); }
     .superset-badge { display: inline-block; font-size: 10px; font-weight: 700; color: var(--accent2); background: rgba(255,107,53,0.15); border-radius: 6px; padding: 2px 6px; margin-left: 6px; vertical-align: middle; }
 
-    /* Séance de confirmation (REP_HIGH reps atteintes, avant passage à la surcharge) */
+    /* Séance de confirmation (plafond de reps atteint, avant passage à la surcharge) */
     .exercise-block.confirm-round .exercise-header,
     .exercise-block.confirm-round .sets-table { border-color: #ffb300; }
     .exercise-block.confirm-round .exercise-header { border-left: 3px solid #ffb300; background: rgba(255,179,0,0.08); }
@@ -728,6 +728,10 @@
         </select>
         <div id="template-volume-estimate" style="font-size:12px;color:var(--text2);margin-top:6px"></div>
       </div>
+      <div class="form-group">
+        <label class="form-label">Date</label>
+        <input class="form-input" id="session-date-input" type="date">
+      </div>
       <button class="btn btn-secondary btn-sm btn-full" id="repeat-free-btn" style="display:none;margin-bottom:14px" onclick="startQuickRepeat()">⚡ Répéter la dernière séance libre</button>
       <div class="form-group" style="margin-bottom:0">
         <label class="form-label">Minuteur de repos</label>
@@ -815,14 +819,14 @@
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;padding:10px 12px;background:var(--bg3);border-radius:10px">
           <div style="padding-right:10px">
             <div style="font-size:13px;font-weight:600">Mode de progression</div>
-            <div style="font-size:11px;color:var(--text2)" id="tmpl-mode-desc">Progressif : reps 8→12 puis +2 kg</div>
+            <div style="font-size:11px;color:var(--text2)" id="tmpl-mode-desc">Progressif : reps 8→10 puis +2 kg</div>
           </div>
           <button type="button" class="mode-toggle-btn" id="tmpl-mode-btn" onclick="toggleTmplMode()">🔁 Progressif</button>
         </div>
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;padding:10px 12px;background:var(--bg3);border-radius:10px" id="tmpl-increment-row">
           <div style="padding-right:10px">
             <div style="font-size:13px;font-weight:600">Surcharge</div>
-            <div style="font-size:11px;color:var(--text2)">Poids ajouté une fois les 12 reps confirmées</div>
+            <div style="font-size:11px;color:var(--text2)">+2 kg polyarticulaire (8→10) · +1 kg isolation (8→12)</div>
           </div>
           <div style="display:flex;gap:6px">
             <button type="button" class="mode-toggle-btn" id="tmpl-increment-1-btn" onclick="setTmplIncrement(1)">+1 kg</button>
@@ -1015,6 +1019,10 @@
       <div class="form-group" id="quicklog-custom-type-group" style="display:none">
         <label class="form-label">Précise le type</label>
         <input class="form-input" id="quicklog-custom-type" type="text" placeholder="Handball, Escalade, Boxe…">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Date</label>
+        <input class="form-input" id="quicklog-date" type="date">
       </div>
       <div class="row">
         <div class="form-group">
@@ -2146,6 +2154,7 @@ function startNewSession() {
   }
   populateTemplateSelect();
   document.getElementById('session-name-input').value = '';
+  resetDateInput('session-date-input');
   renderRestOptions();
   const repeatBtn = document.getElementById('repeat-free-btn');
   const lastFree = findLastFreeSession();
@@ -2248,16 +2257,17 @@ function getLastExerciseData(exerciseName) {
 }
 
 // Bornes de la fourchette de reps du mode "Progressif" : les reps montent de
-// REP_LOW à REP_HIGH (une fois REP_HIGH atteint, séance de confirmation au
-// même poids, puis surcharge + retour à REP_LOW). Changer ces deux valeurs
-// suffit à faire évoluer tout le schéma de progression.
+// REP_LOW au plafond (une fois atteint, séance de confirmation au même poids,
+// puis surcharge + retour à REP_LOW). Le plafond dépend de la surcharge :
+// +2 kg (polyarticulaire, saut relatif faible) → 8-10 ; +1 kg (isolation,
+// saut relatif fort sur petite charge) → 8-12 pour absorber le saut.
 const REP_LOW = 8;
-const REP_HIGH = 12;
+function repHighFor(increment) { return (increment || 2) >= 2 ? 10 : 12; }
 
 // Petit historique visuel (✅/▫️) des N dernières séances où l'exercice a été
-// fait à REP_HIGH reps ou plus — utilisé pendant la séance de confirmation
+// fait au plafond de reps ou plus — utilisé pendant la séance de confirmation
 // pour voir la progression d'un coup d'œil. Retourne du plus ancien au plus récent.
-function getRepLadderHistory(exerciseName, limit) {
+function getRepLadderHistory(exerciseName, limit, high) {
   const hist = getExerciseHistory(exerciseName, limit);
   return hist.reverse().map(sets => {
     const working = workingSetsOf(sets);
@@ -2266,18 +2276,19 @@ function getRepLadderHistory(exerciseName, limit) {
     working.forEach(s => { const r = parseInt(s.reps) || 0; counts[r] = (counts[r]||0) + 1; });
     let bestReps = 0, bestCount = 0;
     Object.entries(counts).forEach(([r,c]) => { if (c > bestCount) { bestCount = c; bestReps = parseInt(r); } });
-    return bestReps >= REP_HIGH;
+    return bestReps >= high;
   });
 }
 
-// Progression suggérée : les reps montent de 1 à chaque séance (REP_LOW→…→REP_HIGH).
-// Une fois REP_HIGH reps atteintes, l'exercice est reproposé une seconde fois au
-// même poids à REP_HIGH reps (séance de confirmation, mise en évidence dans l'UI)
+// Progression suggérée : les reps montent de 1 à chaque séance (REP_LOW→…→plafond, cf. repHighFor).
+// Une fois le plafond atteint, l'exercice est reproposé une seconde fois au
+// même poids au plafond de reps (séance de confirmation, mise en évidence dans l'UI)
 // — ce n'est qu'une fois ces reps confirmées deux séances de suite que le poids
 // monte (de `increment` kg, réglable par exercice dans le template — 2 kg par
 // défaut) et que les reps repartent à REP_LOW.
 function suggestNextTarget(history, increment) {
   const inc = increment || 2;
+  const high = repHighFor(inc);
   // history = [dernière séance, avant-dernière séance] (séries de travail déjà
   // filtrées hors échauffement), la plus récente en premier
   const modeOf = (sets) => {
@@ -2299,15 +2310,15 @@ function suggestNextTarget(history, increment) {
   const last = history && history.length ? modeOf(history[0]) : null;
   if (!last) return null;
 
-  if (last.reps >= REP_HIGH) {
+  if (last.reps >= high) {
     const prev = history[1] ? modeOf(history[1]) : null;
-    const confirmedTwice = prev && prev.reps >= REP_HIGH && prev.weight === last.weight;
+    const confirmedTwice = prev && prev.reps >= high && prev.weight === last.weight;
     if (confirmedTwice) {
       const newWeight = last.weight > 0 ? Number((last.weight + inc).toFixed(2)) : last.weight;
       return { weight: newWeight, reps: REP_LOW, confirming: false };
     }
-    // Première fois à REP_HIGH reps à ce poids : on repropose la même charge pour confirmer
-    return { weight: last.weight, reps: REP_HIGH, confirming: true, increment: inc };
+    // Première fois au plafond de reps à ce poids : on repropose la même charge pour confirmer
+    return { weight: last.weight, reps: high, confirming: true, increment: inc, high };
   }
   return { weight: last.weight, reps: last.reps + 1, confirming: false };
 }
@@ -2453,17 +2464,24 @@ function confirmStartSession() {
   const name = document.getElementById('session-name-input').value.trim() || 'Séance';
   const tmplId = document.getElementById('template-select').value;
   const tmpl = tmplId ? db.templates.find(t => t.id === tmplId) : null;
+  const day = document.getElementById('session-date-input').value;
+  const date = sessionDateFrom(day);
+  if (!date) return;
 
   if (tmpl && tmpl.type === 'cardio') {
     closeModal('modal-start');
     openQuickLogFromTemplate(tmpl);
+    document.getElementById('quicklog-date').value = day;
     return;
   }
 
   activeSession = {
     id: Date.now().toString(),
     name,
-    date: new Date().toISOString(),
+    date: date.toISOString(),
+    // Séance rattrapée (jour passé) : le chrono ne mesure que la saisie,
+    // on n'enregistre donc pas de durée.
+    backdated: day < localISODate(new Date()),
     templateId: tmplId || null,
     notes: '',
     exercises: []
@@ -2513,7 +2531,7 @@ function renderExercises() {
   }
   container.innerHTML = activeSession.exercises.map((ex, ei) => {
     // Cherche les données des 2 dernières séances pour l'affichage "Dernière fois"
-    // et pour savoir si on est sur une séance de confirmation à REP_HIGH reps
+    // et pour savoir si on est sur une séance de confirmation au plafond de reps
     const history = getExerciseHistory(ex.name, 2);
     const validLast = workingSetsOf(history[0]);
     const unit = ex.unit === 'seconds' ? 'seconds' : 'reps';
@@ -2532,9 +2550,9 @@ function renderExercises() {
               ? `🔒 Confirme ces ${suggestion.reps} reps à ${suggestion.weight || '–'} kg → +${suggestion.increment || ex.increment || 2} kg la prochaine fois`
               : `Objectif : ${suggestion.weight || '–'} kg × ${suggestion.reps}`))
       : null;
-    const ladder = isConfirmRound ? getRepLadderHistory(ex.name, 5) : null;
+    const ladder = isConfirmRound ? getRepLadderHistory(ex.name, 5, suggestion.high) : null;
     const ladderHtml = ladder && ladder.length
-      ? `<div class="rep-ladder"><span class="lbl">${REP_HIGH} reps</span>${ladder.map(ok => `<span class="dot ${ok?'ok':''}">${ok?'✓':'·'}</span>`).join('')}</div>`
+      ? `<div class="rep-ladder"><span class="lbl">${suggestion && suggestion.high} reps</span>${ladder.map(ok => `<span class="dot ${ok?'ok':''}">${ok?'✓':'·'}</span>`).join('')}</div>`
       : '';
 
     return `
@@ -2812,7 +2830,7 @@ function saveSession() {
   activeSession.exercises = activeSession.exercises.filter(ex => ex.sets.length > 0);
   if (!activeSession.exercises.length) { showToast('Aucune série enregistrée !'); return; }
 
-  activeSession.duration = timerStart ? Math.floor((Date.now() - timerStart) / 1000) : 0;
+  activeSession.duration = (timerStart && !activeSession.backdated) ? Math.floor((Date.now() - timerStart) / 1000) : 0;
 
   db.sessions.push(activeSession);
   syncTemplateWithSession(activeSession);
@@ -3101,6 +3119,7 @@ function openQuickLog() {
     `<option value="${CARDIO_TYPE_OTHER}">Autres…</option>`;
   select.value = CARDIO_TYPES_BASE[0];
   onQuickLogTypeChange();
+  resetQuickLogDate();
   openModal('modal-quicklog');
 }
 
@@ -3126,7 +3145,26 @@ function openQuickLogFromTemplate(tmpl) {
   document.getElementById('quicklog-distance').value = tmpl.defaultDistanceKm || '';
   document.getElementById('quicklog-intensity').value = tmpl.defaultIntensity || 'Moyenne';
   document.getElementById('quicklog-notes').value = tmpl.notes || '';
+  resetQuickLogDate();
   openModal('modal-quicklog');
+}
+
+// Date du log cardio : aujourd'hui par défaut, modifiable pour rattraper une
+// séance oubliée (jamais dans le futur).
+function localISODate(d) {
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+function resetDateInput(id) {
+  const input = document.getElementById(id);
+  input.max = input.value = localISODate(new Date());
+}
+function resetQuickLogDate() { resetDateInput('quicklog-date'); }
+// Jour choisi → date de séance : maintenant si aujourd'hui, midi heure locale
+// si jour passé (évite tout décalage de jour lié au fuseau), null si futur.
+function sessionDateFrom(day) {
+  const today = localISODate(new Date());
+  if (day > today) { showToast('La date ne peut pas être dans le futur'); return null; }
+  return (!day || day === today) ? new Date() : new Date(day + 'T12:00:00');
 }
 
 function saveQuickLog() {
@@ -3138,11 +3176,13 @@ function saveQuickLog() {
   const distanceKm = parseFloat(document.getElementById('quicklog-distance').value) || 0;
   const intensity = document.getElementById('quicklog-intensity').value;
   const notes = document.getElementById('quicklog-notes').value.trim();
+  const date = sessionDateFrom(document.getElementById('quicklog-date').value);
+  if (!date) return;
 
   const session = {
     id: Date.now().toString(),
     name: sportType,
-    date: new Date().toISOString(),
+    date: date.toISOString(),
     type: 'cardio',
     sportType,
     duration: durationMin * 60,
@@ -4076,7 +4116,7 @@ function updateTmplModeBtn() {
       if (incRow) incRow.style.display = 'none';
       if (stepRow) stepRow.style.display = 'flex';
     } else {
-      desc.textContent = `Progressif : reps ${REP_LOW}→${REP_HIGH} puis +${tmplIncrement} kg`;
+      desc.textContent = `Progressif : reps ${REP_LOW}→${repHighFor(tmplIncrement)} puis +${tmplIncrement} kg`;
       if (incRow) incRow.style.display = 'flex';
       if (stepRow) stepRow.style.display = 'none';
     }
