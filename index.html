@@ -2368,7 +2368,9 @@ function backoffSetsOf(sets) {
 }
 
 function suggestTopset(history, increment) {
-  const tops = (history || []).map(h => { const t = topSetOf(h); return t ? [t] : null; }).filter(Boolean);
+  // Seules les séances déjà faites en 1+3 comptent : au passage au mode 1+3,
+  // c'est la charge saisie dans le template qui sert de point de départ.
+  const tops = (history || []).filter(h => h && h.some(s => s.role === 'top')).map(h => [topSetOf(h)]);
   return suggestNextTarget(tops, increment);
 }
 
@@ -2474,7 +2476,7 @@ function buildSetsFromTemplate(ex, history) {
       const workHistory = (history || []).map(workingSetsOf);
       const suggestion = suggestNextDuration(workHistory, isObj ? ex.durationStep : null);
       if (suggestion) {
-        const setCount = (workHistory[0] && workHistory[0].length) || count;
+        const setCount = (isObj && parseInt(ex.defaultSets)) || (workHistory[0] && workHistory[0].length) || count;
         return Array.from({length: setCount}, () => ({ weight: String(suggestion.weight), duration: String(suggestion.duration), done: false }));
       }
     }
@@ -2486,7 +2488,7 @@ function buildSetsFromTemplate(ex, history) {
     const workHistory = (history || []).map(workingSetsOf);
     const suggestion = suggestNextTarget(workHistory, isObj ? ex.increment : null);
     if (suggestion) {
-      const setCount = (workHistory[0] && workHistory[0].length) || count;
+      const setCount = (isObj && parseInt(ex.defaultSets)) || (workHistory[0] && workHistory[0].length) || count;
       return Array.from({length: setCount}, () => ({ weight: String(suggestion.weight), reps: String(suggestion.reps), done: false }));
     }
   }
@@ -2519,7 +2521,7 @@ function syncTemplateWithSession(session) {
     if (tmplEx.unit === 'seconds') {
       const suggestion = suggestNextDuration(history, tmplEx.durationStep);
       if (!suggestion) return;
-      const setCount = (history[0] && history[0].length) || parseInt(tmplEx.defaultSets) || 1;
+      const setCount = parseInt(tmplEx.defaultSets) || (history[0] && history[0].length) || 1;
       tmplEx.defaultSets = setCount;
       tmplEx.defaultWeight = String(suggestion.weight);
       tmplEx.defaultDuration = String(suggestion.duration);
@@ -2527,7 +2529,7 @@ function syncTemplateWithSession(session) {
     }
     const suggestion = suggestNextTarget(history, tmplEx.increment);
     if (!suggestion) return;
-    const setCount = (history[0] && history[0].length) || parseInt(tmplEx.defaultSets) || 1;
+    const setCount = parseInt(tmplEx.defaultSets) || (history[0] && history[0].length) || 1;
     tmplEx.defaultSets = setCount;
     tmplEx.defaultWeight = String(suggestion.weight);
     tmplEx.defaultReps = String(suggestion.reps);
