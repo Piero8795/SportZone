@@ -328,7 +328,7 @@
       font-size: 12px; font-weight: 700; color: var(--text2); cursor: pointer;
     }
     .set-num-btn.warmup { background: rgba(255,107,53,0.18); color: var(--accent2); }
-    .set-row.warmup-row { background: rgba(255,107,53,0.05); }
+    .set-row.warmup-row { background: linear-gradient(rgba(255,107,53,0.05), rgba(255,107,53,0.05)), var(--bg2); }
     .set-input {
       background: var(--bg3); border: 1px solid var(--border); border-radius: 8px;
       padding: 8px 6px; color: var(--text); font-size: 16px; font-weight: 600;
@@ -458,6 +458,9 @@
     .rep-ladder span.lbl { font-size: 10px; color: var(--text2); margin-right: 2px; text-transform: uppercase; letter-spacing: 0.4px; font-weight: 700; }
     .rep-ladder .dot { width: 16px; height: 16px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 9px; background: var(--bg3); color: var(--text2); flex-shrink: 0; }
     .rep-ladder .dot.ok { background: rgba(0,230,118,0.22); color: var(--accent); }
+    .topset-badge { display: inline-block; font-size: 10px; font-weight: 700; color: var(--accent); background: rgba(var(--accent-rgb),0.15); border-radius: 6px; padding: 2px 6px; margin-left: 6px; vertical-align: middle; }
+    .set-row.top-row { background: linear-gradient(rgba(var(--accent-rgb),0.10), rgba(var(--accent-rgb),0.10)), var(--bg2); }
+    .set-num-btn.top { color: var(--accent); font-weight: 800; }
     .fixed-badge { display: inline-block; font-size: 10px; font-weight: 700; color: var(--text2); background: var(--bg3); border-radius: 6px; padding: 2px 6px; margin-left: 6px; vertical-align: middle; }
     .mode-toggle-btn { background: var(--bg3); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 12px; font-weight: 700; color: var(--text2); cursor: pointer; }
     .mode-toggle-btn.fixed { background: rgba(136,136,136,0.15); color: var(--text); border-color: var(--text2); }
@@ -804,7 +807,7 @@
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:8px">
           <div>
-            <label class="form-label">Séries</label>
+            <label class="form-label" id="tmpl-sets-label">Séries</label>
             <input class="form-input" id="tmpl-sets" type="number" inputmode="numeric" placeholder="3" min="1" max="20">
           </div>
           <div>
@@ -2198,9 +2201,9 @@ function startQuickRepeat() {
         .filter(s => s.weight || s.reps || s.duration)
         .map(s => unit === 'seconds'
           ? { weight: s.weight, duration: s.duration, warmup: !!s.warmup, done: false }
-          : { weight: s.weight, reps: s.reps, warmup: !!s.warmup, done: false });
+          : { weight: s.weight, reps: s.reps, warmup: !!s.warmup, ...(s.role ? { role: s.role } : {}), done: false });
       if (!sets.length) sets = [unit === 'seconds' ? { weight: '', duration: String(DURATION_DEFAULT), done: false } : { weight: '', reps: String(REP_LOW), done: false }];
-      return { name: ex.name, unit, progression: ex.progression, increment: ex.increment, durationStep: ex.durationStep, restDuration: ex.restDuration, supersetId: ex.supersetId, sets };
+      return { name: ex.name, unit, ...(ex.scheme === 'topset' ? { scheme: 'topset' } : {}), progression: ex.progression, increment: ex.increment, durationStep: ex.durationStep, restDuration: ex.restDuration, supersetId: ex.supersetId, sets };
     })
   };
   closeModal('modal-start');
@@ -2267,10 +2270,10 @@ function repHighFor(increment) { return (increment || 2) >= 2 ? 10 : 12; }
 // Petit historique visuel (✅/▫️) des N dernières séances où l'exercice a été
 // fait au plafond de reps ou plus — utilisé pendant la séance de confirmation
 // pour voir la progression d'un coup d'œil. Retourne du plus ancien au plus récent.
-function getRepLadderHistory(exerciseName, limit, high) {
+function getRepLadderHistory(exerciseName, limit, high, topOnly) {
   const hist = getExerciseHistory(exerciseName, limit);
   return hist.reverse().map(sets => {
-    const working = workingSetsOf(sets);
+    const working = topOnly ? (topSetOf(sets) ? [topSetOf(sets)] : null) : workingSetsOf(sets);
     if (!working || !working.length) return false;
     const counts = {};
     working.forEach(s => { const r = parseInt(s.reps) || 0; counts[r] = (counts[r]||0) + 1; });
@@ -2327,6 +2330,69 @@ function suggestNextTarget(history, increment) {
 // filtré aux séries "faites" par getLastExerciseData
 function workingSetsOf(sets) {
   return sets ? sets.filter(s => !s.warmup) : null;
+}
+
+// ==================== MODE 1+3 (série lourde + séries de recul) ====================
+// 1 série lourde (REP_LOW→plafond, même logique Progressif/confirmation que
+// d'habitude, mais calculée sur la seule série lourde), puis N séries de
+// recul à −15 % (arrondi 2,5 kg en +2 kg, 1 kg en +1 kg) en 10–12 reps.
+// Les séries de recul suivent toujours la lourde : leur charge est recalculée
+// à partir d'elle, seules leurs reps montent tant que la charge ne bouge pas.
+const BACKOFF_PCT = 0.15;
+const BACKOFF_REP_LOW = 10;
+const BACKOFF_REP_HIGH = 12;
+const TOPSET_BACKOFF_DEFAULT = 3;
+
+function isTopsetEx(ex) {
+  return !!ex && typeof ex === 'object' && ex.scheme === 'topset' && ex.unit !== 'seconds';
+}
+
+function backoffWeight(top, increment) {
+  const w = parseFloat(top) || 0;
+  if (!w) return '';
+  const step = (increment || 2) >= 2 ? 2.5 : 1;
+  return String(Number((Math.round(w * (1 - BACKOFF_PCT) / step) * step).toFixed(2)));
+}
+
+// Série lourde d'une séance passée : celle marquée 'top', sinon la 1re série
+// de travail (historique antérieur au mode 1+3)
+function topSetOf(sets) {
+  const w = workingSetsOf(sets);
+  if (!w || !w.length) return null;
+  return w.find(s => s.role === 'top') || w[0];
+}
+
+function backoffSetsOf(sets) {
+  const w = workingSetsOf(sets) || [];
+  return w.some(s => s.role === 'top') ? w.filter(s => s.role === 'backoff') : w.slice(1);
+}
+
+function suggestTopset(history, increment) {
+  const tops = (history || []).map(h => { const t = topSetOf(h); return t ? [t] : null; }).filter(Boolean);
+  return suggestNextTarget(tops, increment);
+}
+
+function backoffRepsFor(bw, history) {
+  const lastB = history && history[0] ? backoffSetsOf(history[0]) : [];
+  if (lastB.length && bw && lastB.every(s => (parseFloat(s.weight) || 0) === parseFloat(bw))) {
+    const minR = Math.min(...lastB.map(s => parseInt(s.reps) || 0));
+    return Math.min(Math.max(minR + 1, BACKOFF_REP_LOW), BACKOFF_REP_HIGH);
+  }
+  return BACKOFF_REP_LOW;
+}
+
+function buildTopsetSets(ex, history) {
+  const inc = ex.increment || 2;
+  const nBack = parseInt(ex.defaultSets) || TOPSET_BACKOFF_DEFAULT;
+  let top = { weight: ex.defaultWeight || '', reps: ex.defaultReps || String(REP_LOW) };
+  const s = suggestTopset(history, inc);
+  if (s) top = { weight: String(s.weight), reps: String(s.reps) };
+  const bw = backoffWeight(top.weight, inc);
+  const bReps = String(backoffRepsFor(bw, history));
+  return [
+    { weight: top.weight, reps: top.reps, role: 'top', done: false },
+    ...Array.from({length: nBack}, () => ({ weight: bw, reps: bReps, role: 'backoff', done: false }))
+  ];
 }
 
 // ==================== EXERCICES EN DURÉE (gainage, planche, dead hang…) ====================
@@ -2395,6 +2461,7 @@ function buildSetsFromTemplate(ex, history) {
   // ex = {name, defaultSets, defaultReps/defaultDuration, defaultWeight, unit, progression} or string (compat)
   // history = [dernière séance, avant-dernière séance] (séries "faites"), plus récente en premier
   const isObj = typeof ex === 'object';
+  if (isTopsetEx(ex)) return buildTopsetSets(ex, history);
   const count = isObj && ex.defaultSets ? parseInt(ex.defaultSets) : 1;
   const defWeight = isObj ? (ex.defaultWeight || '') : '';
   // Mode "Fixe" : on garde toujours les valeurs de base du template, jamais de suggestion
@@ -2442,6 +2509,13 @@ function syncTemplateWithSession(session) {
     const tmplEx = tmpl.exercises.find(e => typeof e === 'object' && sameExercise(e.name, ex.name));
     if (!tmplEx || tmplEx.progression === false) return;
     const history = getExerciseHistory(ex.name, 2).map(workingSetsOf);
+    if (isTopsetEx(tmplEx)) {
+      const sug = suggestTopset(history, tmplEx.increment);
+      if (!sug) return;
+      tmplEx.defaultWeight = String(sug.weight);
+      tmplEx.defaultReps = String(sug.reps);
+      return;
+    }
     if (tmplEx.unit === 'seconds') {
       const suggestion = suggestNextDuration(history, tmplEx.durationStep);
       if (!suggestion) return;
@@ -2499,6 +2573,7 @@ function confirmStartSession() {
       activeSession.exercises.push({
         name: exName,
         unit,
+        ...(isTopsetEx(ex) ? { scheme: 'topset' } : {}),
         progression: !isFixed,
         increment,
         durationStep,
@@ -2535,22 +2610,31 @@ function renderExercises() {
     const history = getExerciseHistory(ex.name, 2);
     const validLast = workingSetsOf(history[0]);
     const unit = ex.unit === 'seconds' ? 'seconds' : 'reps';
+    const isTopset = ex.scheme === 'topset' && unit === 'reps';
+    let backoffIdx = 0;
     const lastHint = validLast && validLast.length
-      ? validLast.map((s, i) => `S${i+1}: ${formatSetValue(unit, s)}`).join(' &nbsp;·&nbsp; ')
+      ? validLast.map((s, i) => {
+          const lbl = isTopset ? (s.role === 'top' || (!validLast.some(x => x.role === 'top') && i === 0) ? 'L' : `R${++backoffIdx}`) : `S${i+1}`;
+          return `${lbl}: ${formatSetValue(unit, s)}`;
+        }).join(' &nbsp;·&nbsp; ')
       : null;
     const isFixed = ex.progression === false;
     const suggestion = isFixed ? null : (unit === 'seconds'
       ? suggestNextDuration(history.map(workingSetsOf), ex.durationStep)
-      : suggestNextTarget(history.map(workingSetsOf), ex.increment));
+      : (isTopset ? suggestTopset(history, ex.increment) : suggestNextTarget(history.map(workingSetsOf), ex.increment)));
     const isConfirmRound = !!(suggestion && suggestion.confirming);
     const suggestionHint = suggestion
       ? (unit === 'seconds'
           ? `Objectif : ${formatSetValue('seconds', suggestion)}`
-          : (isConfirmRound
+          : isTopset
+            ? (isConfirmRound
+                ? `🔒 Confirme ${suggestion.reps} reps à ${suggestion.weight || '–'} kg sur la lourde → +${suggestion.increment || ex.increment || 2} kg la prochaine fois · recul ${backoffWeight(suggestion.weight, ex.increment) || '–'} kg × ${BACKOFF_REP_LOW}–${BACKOFF_REP_HIGH}`
+                : `Objectif : lourde ${suggestion.weight || '–'} kg × ${suggestion.reps} · recul ${backoffWeight(suggestion.weight, ex.increment) || '–'} kg × ${BACKOFF_REP_LOW}–${BACKOFF_REP_HIGH}`)
+            : (isConfirmRound
               ? `🔒 Confirme ces ${suggestion.reps} reps à ${suggestion.weight || '–'} kg → +${suggestion.increment || ex.increment || 2} kg la prochaine fois`
               : `Objectif : ${suggestion.weight || '–'} kg × ${suggestion.reps}`))
       : null;
-    const ladder = isConfirmRound ? getRepLadderHistory(ex.name, 5, suggestion.high) : null;
+    const ladder = isConfirmRound ? getRepLadderHistory(ex.name, 5, suggestion.high, isTopset) : null;
     const ladderHtml = ladder && ladder.length
       ? `<div class="rep-ladder"><span class="lbl">${suggestion && suggestion.high} reps</span>${ladder.map(ok => `<span class="dot ${ok?'ok':''}">${ok?'✓':'·'}</span>`).join('')}</div>`
       : '';
@@ -2559,7 +2643,7 @@ function renderExercises() {
     <div class="exercise-block ${ex.supersetId?'superset':''} ${isConfirmRound?'confirm-round':''}">
       <div class="exercise-header">
         <div>
-          <span class="exercise-name">${ex.name}</span>${ex.supersetId ? '<span class="superset-badge">🔗 Superset</span>' : ''}${isFixed ? '<span class="fixed-badge">📌 Fixe</span>' : ''}${isConfirmRound ? '<span class="confirm-badge">🔒 Confirmation</span>' : ''}${ex.restDuration != null ? `<span class="fixed-badge">⏸ ${ex.restDuration}s repos</span>` : ''}
+          <span class="exercise-name">${ex.name}</span>${ex.supersetId ? '<span class="superset-badge">🔗 Superset</span>' : ''}${isTopset ? `<span class="topset-badge">1+${ex.sets.filter(x => x.role === 'backoff').length}</span>` : ''}${isFixed ? '<span class="fixed-badge">📌 Fixe</span>' : ''}${isConfirmRound ? '<span class="confirm-badge">🔒 Confirmation</span>' : ''}${ex.restDuration != null ? `<span class="fixed-badge">⏸ ${ex.restDuration}s repos</span>` : ''}
           ${lastHint ? `<div style="font-size:11px;color:var(--text2);margin-top:3px">Dernière fois : ${lastHint}</div>` : ''}
           ${suggestionHint ? `<div style="font-size:11px;color:${isConfirmRound?'#ffb300':'var(--accent)'};margin-top:2px;font-weight:600">${suggestionHint}</div>` : ''}
           ${ladderHtml}
@@ -2592,8 +2676,8 @@ function renderExercises() {
           return `
           <div class="set-row-wrap" data-ei="${ei}" data-si="${si}">
             <div class="set-row-delete-bg" onclick="deleteSet(${ei},${si})">🗑 Supprimer</div>
-            <div class="set-row ${s.warmup?'warmup-row':''}" id="set-${ei}-${si}">
-              <button class="set-num-btn ${s.warmup?'warmup':''}" onclick="toggleWarmup(${ei},${si})" title="Marquer comme échauffement">${s.warmup?'W':si+1}</button>
+            <div class="set-row ${s.warmup?'warmup-row':''} ${isTopset && s.role==='top' && !s.warmup?'top-row':''}" id="set-${ei}-${si}">
+              <button class="set-num-btn ${s.warmup?'warmup':''} ${isTopset && s.role==='top'?'top':''}" onclick="toggleWarmup(${ei},${si})" title="${isTopset && s.role==='top' ? 'Série lourde' : isTopset && s.role==='backoff' ? 'Série de recul' : 'Marquer comme échauffement'}">${s.warmup?'W':(isTopset && s.role==='top' ? 'L' : isTopset && s.role==='backoff' ? 'R' : si+1)}</button>
               <input class="set-input" type="number" inputmode="decimal" placeholder="${phWeight}" value="${s.weight||''}" onchange="updateSet(${ei},${si},'weight',this.value)" ${s.done?'style="opacity:0.5"':''}>
               <input class="set-input" type="number" inputmode="numeric" placeholder="${phField}" value="${fieldValue}" onchange="updateSet(${ei},${si},'${fieldName}',this.value)" ${s.done?'style="opacity:0.5"':''}>
               <button class="set-done-btn ${s.done?'done':''}" onclick="toggleSetDone(${ei},${si})">
@@ -2612,7 +2696,15 @@ function renderExercises() {
 }
 
 function updateSet(ei, si, field, val) {
-  activeSession.exercises[ei].sets[si][field] = val;
+  const ex = activeSession.exercises[ei];
+  const set = ex.sets[si];
+  set[field] = val;
+  // 1+3 : changer la charge de la série lourde recale les séries de recul pas encore faites
+  if (field === 'weight' && ex.scheme === 'topset' && set.role === 'top') {
+    const bw = backoffWeight(val, ex.increment);
+    ex.sets.forEach(s => { if (s.role === 'backoff' && !s.done) s.weight = bw; });
+    renderExercises();
+  }
 }
 
 function toggleSetDone(ei, si) {
@@ -2641,6 +2733,10 @@ function addSet(ei) {
   const lastDone = [...sets].reverse().find(s => s.done);
   if (ex.unit === 'seconds') {
     sets.push({ weight: lastDone ? lastDone.weight : '', duration: lastDone ? lastDone.duration : '', done: false });
+  } else if (ex.scheme === 'topset') {
+    const lastB = [...sets].reverse().find(s => s.role === 'backoff');
+    const top = sets.find(s => s.role === 'top');
+    sets.push({ weight: lastB ? lastB.weight : backoffWeight(top && top.weight, ex.increment), reps: lastB ? lastB.reps : String(BACKOFF_REP_LOW), role: 'backoff', done: false });
   } else {
     sets.push({ weight: lastDone ? lastDone.weight : '', reps: lastDone ? lastDone.reps : '', done: false });
   }
@@ -4033,6 +4129,7 @@ function renderProgressChart() {
 // ==================== TEMPLATES ====================
 let tempExercises = [];
 let tmplModeFixed = false; // mode choisi pour le PROCHAIN exercice ajouté au template
+let tmplTopset = false; // mode 1+3 (série lourde + recul) pour le PROCHAIN exercice ajouté
 let tmplIncrement = 2; // surcharge (kg) choisie pour le PROCHAIN exercice ajouté au template
 let tmplUnit = 'reps'; // 'reps' ou 'seconds' — type de série pour le PROCHAIN exercice ajouté
 let tmplDurationStep = DURATION_STEP_DEFAULT; // palier (s) choisi pour le PROCHAIN exercice ajouté
@@ -4058,8 +4155,11 @@ function renderTmplRestOptions() {
   }).join('');
 }
 
+// Cycle : Progressif → Fixe → 1+3 (reps uniquement) → Progressif
 function toggleTmplMode() {
-  tmplModeFixed = !tmplModeFixed;
+  if (tmplTopset) { tmplTopset = false; tmplModeFixed = false; }
+  else if (tmplModeFixed) { tmplModeFixed = false; tmplTopset = tmplUnit !== 'seconds'; }
+  else { tmplModeFixed = true; }
   updateTmplModeBtn();
 }
 
@@ -4070,6 +4170,7 @@ function setTmplIncrement(n) {
 
 function setTmplUnit(u) {
   tmplUnit = u === 'seconds' ? 'seconds' : 'reps';
+  if (tmplUnit === 'seconds') tmplTopset = false;
   updateTmplModeBtn();
 }
 
@@ -4099,8 +4200,19 @@ function updateTmplModeBtn() {
   if (unitRepsBtn) unitRepsBtn.classList.toggle('selected', tmplUnit !== 'seconds');
   if (unitSecondsBtn) unitSecondsBtn.classList.toggle('selected', tmplUnit === 'seconds');
   if (unitDesc) unitDesc.textContent = tmplUnit === 'seconds' ? 'Durée (ex: gainage, planche) — poids optionnel' : 'Répétitions';
+  const setsLabel = document.getElementById('tmpl-sets-label');
+  const setsInput = document.getElementById('tmpl-sets');
+  if (setsLabel) setsLabel.textContent = tmplTopset ? 'Séries recul' : 'Séries';
+  if (setsInput) setsInput.placeholder = '3';
+  if (repsLabel && tmplTopset) repsLabel.textContent = 'Reps lourde';
+  if (btn) btn.classList.remove('fixed');
 
-  if (tmplModeFixed) {
+  if (tmplTopset) {
+    btn.textContent = '🏋️ 1+3';
+    desc.textContent = `1+3 : 1 lourde ${REP_LOW}→${repHighFor(tmplIncrement)} reps, puis recul −15 % en ${BACKOFF_REP_LOW}–${BACKOFF_REP_HIGH} reps ; +${tmplIncrement} kg sur la lourde`;
+    if (incRow) incRow.style.display = 'flex';
+    if (stepRow) stepRow.style.display = 'none';
+  } else if (tmplModeFixed) {
     btn.textContent = '📌 Fixe';
     btn.classList.add('fixed');
     desc.textContent = tmplUnit === 'seconds'
@@ -4128,8 +4240,12 @@ function updateTmplModeBtn() {
   renderTmplRestOptions();
 }
 
+// Même cycle que le bouton du formulaire : Progressif → Fixe → 1+3 → Progressif
 function toggleTempExerciseMode(i) {
-  tempExercises[i].progression = tempExercises[i].progression === false ? true : false;
+  const ex = tempExercises[i];
+  if (isTopsetEx(ex)) { delete ex.scheme; ex.progression = true; }
+  else if (ex.progression === false) { ex.progression = true; if (ex.unit !== 'seconds') ex.scheme = 'topset'; }
+  else { ex.progression = false; }
   renderTempExerciseList();
 }
 
@@ -4238,6 +4354,7 @@ function resetTmplAddForm() {
   const cancelBtn = document.getElementById('tmpl-cancel-edit-btn');
   if (cancelBtn) cancelBtn.style.display = 'none';
   tmplModeFixed = false;
+  tmplTopset = false;
   tmplIncrement = 2;
   tmplUnit = 'reps';
   tmplDurationStep = DURATION_STEP_DEFAULT;
@@ -4376,7 +4493,7 @@ function addExerciseToTemplate() {
   const weight = document.getElementById('tmpl-weight').value.trim();
   const entry = tmplUnit === 'seconds'
     ? { name, unit: 'seconds', defaultSets: sets, defaultDuration: repsOrDuration, defaultWeight: weight, progression: !tmplModeFixed, durationStep: tmplDurationStep, restDuration: tmplRestDuration }
-    : { name, unit: 'reps', defaultSets: sets, defaultReps: repsOrDuration, defaultWeight: weight, progression: !tmplModeFixed, increment: tmplIncrement, restDuration: tmplRestDuration };
+    : { name, unit: 'reps', ...(tmplTopset ? { scheme: 'topset' } : {}), defaultSets: sets, defaultReps: repsOrDuration, defaultWeight: weight, progression: tmplTopset ? true : !tmplModeFixed, increment: tmplIncrement, restDuration: tmplRestDuration };
   if (editingTempIndex !== null) {
     tempExercises[editingTempIndex] = entry;
     showToast('Exercice mis à jour !');
@@ -4398,7 +4515,8 @@ function editTempExercise(i) {
   tmplUnit = ex.unit === 'seconds' ? 'seconds' : 'reps';
   document.getElementById('tmpl-reps').value = (tmplUnit === 'seconds' ? ex.defaultDuration : ex.defaultReps) || '';
   document.getElementById('tmpl-weight').value = ex.defaultWeight || '';
-  tmplModeFixed = ex.progression === false;
+  tmplTopset = isTopsetEx(ex);
+  tmplModeFixed = !tmplTopset && ex.progression === false;
   tmplIncrement = ex.increment || 2;
   tmplDurationStep = ex.durationStep || DURATION_STEP_DEFAULT;
   tmplRestDuration = (ex.restDuration !== undefined && ex.restDuration !== null) ? ex.restDuration : null;
@@ -4426,23 +4544,26 @@ function renderTempExerciseList() {
         <span></span>
       </div>
       ${tempExercises.map((ex, i) => {
-        const isFixed = ex.progression === false;
+        const isTopsetRow = isTopsetEx(ex);
+        const isFixed = !isTopsetRow && ex.progression === false;
         const isEditing = editingTempIndex === i;
         const isDuration = ex.unit === 'seconds';
         const repsOrDurationVal = isDuration ? (ex.defaultDuration ? ex.defaultDuration + 's' : '–') : (ex.defaultReps || '–');
         const hasRepsOrDuration = isDuration ? !!ex.defaultDuration : !!ex.defaultReps;
-        const modeTitle = isFixed
-          ? 'Fixe (clique pour rendre progressif)'
+        const modeTitle = isTopsetRow
+          ? `1+3 : lourde + recul −15 %, +${ex.increment||2} kg (clique pour repasser en progressif)`
+          : isFixed
+          ? 'Fixe (clique pour passer en 1+3)'
           : (isDuration ? `Progressif, +${ex.durationStep||DURATION_STEP_DEFAULT}s (clique pour fixer)` : `Progressif, +${ex.increment||2} kg (clique pour fixer)`);
         const modeSub = isDuration ? `+${ex.durationStep||DURATION_STEP_DEFAULT}s` : `+${ex.increment||2}`;
         const hasCustomRest = ex.restDuration !== undefined && ex.restDuration !== null;
         return `
         <div style="display:grid;grid-template-columns:1fr 36px 36px 48px 40px 28px 28px;gap:0;padding:8px 10px;border-top:1px solid var(--border);align-items:center;${isEditing?'background:rgba(0,230,118,0.08)':''}">
           <span style="font-size:13px;font-weight:600">${ex.name}${isDuration?'<span style="font-size:10px;color:var(--text2);margin-left:4px">⏱</span>':''}${hasCustomRest?`<span style="font-size:10px;color:var(--text2);margin-left:4px">⏸${ex.restDuration}s</span>`:''}</span>
-          <span style="font-size:13px;text-align:center;color:${ex.defaultSets?'var(--text)':'var(--text2)'}">${ex.defaultSets||'–'}</span>
+          <span style="font-size:13px;text-align:center;color:${ex.defaultSets||isTopsetRow?'var(--text)':'var(--text2)'}">${isTopsetRow ? '1+' + (ex.defaultSets||TOPSET_BACKOFF_DEFAULT) : (ex.defaultSets||'–')}</span>
           <span style="font-size:13px;text-align:center;color:${hasRepsOrDuration?'var(--text)':'var(--text2)'}">${repsOrDurationVal}</span>
           <span style="font-size:13px;text-align:center;color:${ex.defaultWeight?'var(--accent)':'var(--text2)'}">${ex.defaultWeight||'–'}</span>
-          <button onclick="toggleTempExerciseMode(${i})" style="background:none;border:none;cursor:pointer;font-size:15px;line-height:1;text-align:center;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0;gap:1px" title="${modeTitle}">${isFixed ? '📌' : '🔁'}${!isFixed ? `<span style="font-size:8px;font-weight:700;color:var(--text2)">${modeSub}</span>` : ''}</button>
+          <button onclick="toggleTempExerciseMode(${i})" style="background:none;border:none;cursor:pointer;font-size:15px;line-height:1;text-align:center;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0;gap:1px" title="${modeTitle}">${isTopsetRow ? '🏋️' : isFixed ? '📌' : '🔁'}${!isFixed ? `<span style="font-size:8px;font-weight:700;color:var(--text2)">${isTopsetRow ? '1+3' : modeSub}</span>` : ''}</button>
           <button onclick="editTempExercise(${i})" style="background:none;border:none;color:var(--text2);cursor:pointer;text-align:center;padding:2px" title="Modifier">
             <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
           </button>
