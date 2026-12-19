@@ -5127,14 +5127,20 @@ async function cloudVerifyCode(email, token) {
 async function cloudVerifyLink(link) {
   const url = new URL(link);
   const token_hash = url.searchParams.get('token_hash') || url.searchParams.get('token');
-  const type = url.searchParams.get('type') || 'magiclink';
   if (!token_hash) throw new Error('Lien invalide');
-  const res = await fetch(SUPABASE_URL + '/auth/v1/verify', {
-    method: 'POST',
-    headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ type, token_hash }),
-  });
-  if (!res.ok) throw new Error('Lien invalide');
+  // Supabase accepte plusieurs libellés de type selon le flux : on essaie
+  // celui du lien, puis les variantes connues, jusqu'à réussite.
+  const types = [...new Set([url.searchParams.get('type'), 'email', 'magiclink', 'signup'].filter(Boolean))];
+  let res = null;
+  for (const type of types) {
+    res = await fetch(SUPABASE_URL + '/auth/v1/verify', {
+      method: 'POST',
+      headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type, token_hash }),
+    });
+    if (res.ok) break;
+  }
+  if (!res || !res.ok) throw new Error('Lien invalide');
   const data = await res.json();
   setCloudSession({
     access_token: data.access_token,
