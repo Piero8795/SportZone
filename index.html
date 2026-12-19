@@ -1174,6 +1174,18 @@
       </button>
     </div>
     <div class="modal-body">
+      <div style="margin-bottom:20px">
+        <p class="form-label" style="margin-bottom:8px">☁️ Synchro cloud</p>
+        <p style="font-size:12px;color:var(--text2);margin-bottom:10px;line-height:1.5" id="cloud-status">Vérification…</p>
+        <div id="cloud-signin-box">
+          <input type="email" id="cloud-email" class="form-input" placeholder="ton@email.fr" style="margin-bottom:8px">
+          <button class="btn btn-primary btn-full" onclick="cloudSignIn(document.getElementById('cloud-email').value.trim()).catch(() => showToast('Envoi impossible, vérifie l\'e-mail'))">Recevoir mon lien de connexion</button>
+        </div>
+        <button class="btn btn-ghost btn-full" id="cloud-signout-btn" style="display:none" onclick="cloudSignOut()">Déconnecter la synchro</button>
+      </div>
+
+      <div class="divider" style="margin:20px 0"></div>
+
       <p style="font-size:13px;color:var(--text2);margin-bottom:16px;line-height:1.5">Les données sont stockées localement sur chaque appareil. Pour les transférer, exporte un code sur cet appareil et colle-le sur l'autre.</p>
 
       <div style="margin-bottom:20px">
@@ -1595,6 +1607,7 @@ function loadDB() {
 
 function saveDB() {
   localStorage.setItem(PK('fittrack_db'), JSON.stringify(db));
+  if (typeof scheduleCloudPush === 'function') scheduleCloudPush();
 }
 
 // ==================== NAVIGATION ====================
@@ -4850,6 +4863,7 @@ async function getLatestBackup() {
 
 async function openSyncModal() {
   openModal('modal-sync');
+  if (typeof renderCloudStatus === 'function') renderCloudStatus();
   const statusEl = document.getElementById('backup-status');
   statusEl.textContent = 'Vérification…';
   const latest = await getLatestBackup();
@@ -4957,6 +4971,7 @@ loadRestPrefs();
 checkBadges(); // backfill silencieux des badges déjà mérités par l'historique existant
 renderHome();
 handleQuickLaunch();
+if (typeof cloudSyncInit === 'function') cloudSyncInit();
 
 // Register service worker
 if ('serviceWorker' in navigator) {
@@ -4967,6 +4982,223 @@ if ('serviceWorker' in navigator) {
 
 // Prevent swipe-back on session view
 document.getElementById('session-view').addEventListener('touchstart', e => {}, { passive: true });
+
+// ===== SportZone — Synchro cloud Supabase =====
+// À intégrer dans index.html :
+// 1. Coller ce bloc dans le <script> principal, après la définition de saveDB().
+// 2. Dans saveDB(), ajouter à la fin : scheduleCloudPush();
+// 3. Au démarrage de l'app (après loadDB() et le premier rendu), appeler : cloudSyncInit();
+// 4. Dans la modale "Transférer mes données", ajouter la section HTML fournie
+//    dans le guide (e-mail + boutons), ou appeler cloudSignIn() depuis un bouton.
+
+const SUPABASE_URL = 'https://ogremekceivswbkbjqrn.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_fq7H3S_QxnUWwqQmV2FazA_Aup3HZsS'; // clé publique (publishable)
+const CLOUD_SESSION_KEY = 'sportzone_supabase_session';
+const CLOUD_META_KEY = 'sportzone_sync_meta';
+
+let cloudPushTimer = null;
+let cloudSyncing = false;
+
+function cloudDeviceId() {
+  let id = localStorage.getItem('sportzone_device_id');
+  if (!id) {
+    id = 'dev-' + Math.random().toString(36).slice(2, 10);
+    localStorage.setItem('sportzone_device_id', id);
+  }
+  return id;
+}
+
+function cloudMeta() {
+  try { return JSON.parse(localStorage.getItem(PK(CLOUD_META_KEY))) || {}; }
+  catch (e) { return {}; }
+}
+function setCloudMeta(patch) {
+  const meta = Object.assign(cloudMeta(), patch);
+  localStorage.setItem(PK(CLOUD_META_KEY), JSON.stringify(meta));
+  return meta;
+}
+
+function cloudSession() {
+  try { return JSON.parse(localStorage.getItem(CLOUD_SESSION_KEY)); }
+  catch (e) { return null; }
+}
+function setCloudSession(session) {
+  if (session) localStorage.setItem(CLOUD_SESSION_KEY, JSON.stringify(session));
+  else localStorage.removeItem(CLOUD_SESSION_KEY);
+  renderCloudStatus();
+}
+
+// Récupère la session depuis le lien magique (#access_token=...&refresh_token=...)
+function cloudCaptureSessionFromUrl() {
+  if (!location.hash.includes('access_token=')) return false;
+  const params = new URLSearchParams(location.hash.slice(1));
+  const access_token = params.get('access_token');
+  const refresh_token = params.get('refresh_token');
+  const expires_in = parseInt(params.get('expires_in') || '3600', 10);
+  if (!access_token) return false;
+  setCloudSession({
+    access_token,
+    refresh_token,
+    expires_at: Date.now() + expires_in * 1000,
+  });
+  history.replaceState(null, '', location.pathname + location.search);
+  return true;
+}
+
+async function cloudRefreshSession() {
+  const session = cloudSession();
+  if (!session || !session.refresh_token) return null;
+  if (session.expires_at && session.expires_at > Date.now() + 60000) return session;
+  const res = await fetch(SUPABASE_URL + '/auth/v1/token?grant_type=refresh_token', {
+    method: 'POST',
+    headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ refresh_token: session.refresh_token }),
+  });
+  if (!res.ok) { setCloudSession(null); return null; }
+  const data = await res.json();
+  const next = {
+    access_token: data.access_token,
+    refresh_token: data.refresh_token,
+    expires_at: Date.now() + (data.expires_in || 3600) * 1000,
+    email: (data.user && data.user.email) || session.email,
+    user_id: (data.user && data.user.id) || session.user_id,
+  };
+  setCloudSession(next);
+  return next;
+}
+
+async function cloudUser() {
+  const session = await cloudRefreshSession();
+  if (!session) return null;
+  if (session.user_id) return session;
+  const res = await fetch(SUPABASE_URL + '/auth/v1/user', {
+    headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + session.access_token },
+  });
+  if (!res.ok) return null;
+  const user = await res.json();
+  session.user_id = user.id;
+  session.email = user.email;
+  setCloudSession(session);
+  return session;
+}
+
+// Envoi du lien magique par e-mail
+async function cloudSignIn(email) {
+  const redirect = encodeURIComponent(location.origin + location.pathname);
+  const res = await fetch(SUPABASE_URL + '/auth/v1/otp?redirect_to=' + redirect, {
+    method: 'POST',
+    headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, create_user: true }),
+  });
+  if (!res.ok) throw new Error('Envoi du lien impossible');
+  showToast('Lien de connexion envoyé à ' + email + ' 📩');
+}
+
+function cloudSignOut() {
+  setCloudSession(null);
+  showToast('Synchro cloud déconnectée');
+}
+
+async function cloudPull() {
+  const session = await cloudUser();
+  if (!session) return null;
+  const url = SUPABASE_URL + '/rest/v1/sportzone_data'
+    + '?profile_id=eq.' + encodeURIComponent(activeProfileId)
+    + '&select=data,updated_at,device_id';
+  const res = await fetch(url, {
+    headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + session.access_token },
+  });
+  if (!res.ok) throw new Error('Lecture cloud impossible');
+  const rows = await res.json();
+  return rows.length ? rows[0] : null;
+}
+
+async function cloudPush() {
+  const session = await cloudUser();
+  if (!session || cloudSyncing) return;
+  cloudSyncing = true;
+  try {
+    const now = new Date().toISOString();
+    const res = await fetch(SUPABASE_URL + '/rest/v1/sportzone_data', {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_KEY,
+        Authorization: 'Bearer ' + session.access_token,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates',
+      },
+      body: JSON.stringify({
+        user_id: session.user_id,
+        profile_id: activeProfileId,
+        data: db,
+        device_id: cloudDeviceId(),
+        updated_at: now,
+      }),
+    });
+    if (!res.ok) throw new Error('Envoi cloud impossible');
+    setCloudMeta({ updatedAt: now, lastSyncAt: now });
+    renderCloudStatus();
+  } finally {
+    cloudSyncing = false;
+  }
+}
+
+// Appelé depuis saveDB() : regroupe les envois (2 s après la dernière modif)
+function scheduleCloudPush() {
+  setCloudMeta({ localUpdatedAt: new Date().toISOString() });
+  if (!cloudSession()) return;
+  clearTimeout(cloudPushTimer);
+  cloudPushTimer = setTimeout(() => {
+    cloudPush().catch(() => renderCloudStatus('Échec de synchro, nouvel essai à la prochaine sauvegarde'));
+  }, 2000);
+}
+
+// Au démarrage : si le cloud est plus récent que le local, on le récupère,
+// sinon on envoie la version locale.
+async function cloudSyncInit() {
+  const fromLink = cloudCaptureSessionFromUrl();
+  renderCloudStatus();
+  if (!cloudSession()) return;
+  try {
+    const remote = await cloudPull();
+    const meta = cloudMeta();
+    const localTs = meta.localUpdatedAt || meta.updatedAt || '1970-01-01T00:00:00.000Z';
+    if (remote && remote.updated_at > localTs && remote.device_id !== cloudDeviceId()) {
+      db = remote.data;
+      localStorage.setItem(PK('fittrack_db'), JSON.stringify(db));
+      setCloudMeta({ updatedAt: remote.updated_at, localUpdatedAt: remote.updated_at, lastSyncAt: new Date().toISOString() });
+      renderHome();
+      showToast('Données récupérées depuis le cloud ☁️');
+    } else {
+      await cloudPush();
+      if (fromLink) showToast('Synchro cloud activée ☁️');
+    }
+  } catch (e) {
+    renderCloudStatus('Synchro cloud indisponible pour le moment');
+  }
+}
+
+function renderCloudStatus(message) {
+  const el = document.getElementById('cloud-status');
+  if (!el) return;
+  const session = cloudSession();
+  const meta = cloudMeta();
+  if (message) { el.textContent = message; return; }
+  if (!session) {
+    el.textContent = 'Non connecté : tes données restent sur cet appareil.';
+  } else {
+    const last = meta.lastSyncAt
+      ? new Date(meta.lastSyncAt).toLocaleString('fr-FR')
+      : 'jamais';
+    el.textContent = 'Connecté' + (session.email ? ' (' + session.email + ')' : '')
+      + ' · Dernière synchro : ' + last;
+  }
+  const signInBox = document.getElementById('cloud-signin-box');
+  const signOutBtn = document.getElementById('cloud-signout-btn');
+  if (signInBox) signInBox.style.display = session ? 'none' : 'block';
+  if (signOutBtn) signOutBtn.style.display = session ? 'block' : 'none';
+}
+
 </script>
 </body>
 </html>
