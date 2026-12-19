@@ -1189,6 +1189,7 @@
           <input type="text" id="cloud-link" class="form-input" placeholder="Colle le lien de connexion reçu par e-mail" style="margin-bottom:8px">
           <button class="btn btn-secondary btn-full" onclick="cloudVerifyLink(document.getElementById('cloud-link').value.trim()).catch(() => showToast('Lien invalide ou expiré'))">Valider le lien collé</button>
         </div>
+        <button class="btn btn-secondary btn-full" id="cloud-sync-btn" style="display:none;margin-bottom:8px" onclick="cloudPush().then(() => showToast('Synchronisé ☁️')).catch(e => showToast('Échec : ' + e.message))">Synchroniser maintenant</button>
         <button class="btn btn-ghost btn-full" id="cloud-signout-btn" style="display:none" onclick="cloudSignOut()">Déconnecter la synchro</button>
       </div>
 
@@ -5201,7 +5202,10 @@ async function cloudPull() {
   const res = await fetch(url, {
     headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + session.access_token },
   });
-  if (!res.ok) throw new Error('Lecture cloud impossible');
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '');
+    throw new Error('Lecture refusée (' + res.status + ') ' + detail.slice(0, 120));
+  }
   const rows = await res.json();
   return rows.length ? rows[0] : null;
 }
@@ -5228,7 +5232,10 @@ async function cloudPush() {
         updated_at: now,
       }),
     });
-    if (!res.ok) throw new Error('Envoi cloud impossible');
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      throw new Error('Envoi refusé (' + res.status + ') ' + detail.slice(0, 120));
+    }
     setCloudMeta({ updatedAt: now, lastSyncAt: now });
     renderCloudStatus();
   } finally {
@@ -5267,7 +5274,7 @@ async function cloudSyncInit() {
       if (fromLink) showToast('Synchro cloud activée ☁️');
     }
   } catch (e) {
-    renderCloudStatus('Synchro cloud indisponible pour le moment');
+    renderCloudStatus('Synchro en échec : ' + e.message);
   }
 }
 
@@ -5290,6 +5297,8 @@ function renderCloudStatus(message) {
   const signOutBtn = document.getElementById('cloud-signout-btn');
   if (signInBox) signInBox.style.display = session ? 'none' : 'block';
   if (signOutBtn) signOutBtn.style.display = session ? 'block' : 'none';
+  const syncBtn = document.getElementById('cloud-sync-btn');
+  if (syncBtn) syncBtn.style.display = session ? 'block' : 'none';
 }
 
 </script>
