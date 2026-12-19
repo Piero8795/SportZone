@@ -1180,6 +1180,9 @@
         <div id="cloud-signin-box">
           <input type="email" id="cloud-email" class="form-input" placeholder="ton@email.fr" style="margin-bottom:8px">
           <button class="btn btn-primary btn-full" onclick="cloudSignIn(document.getElementById('cloud-email').value.trim()).catch(() => showToast('Envoi impossible, vérifie l\'e-mail'))">Recevoir mon lien de connexion</button>
+          <input type="password" id="cloud-password" class="form-input" autocomplete="current-password" placeholder="Mot de passe (à créer la première fois)" style="margin:8px 0">
+          <button class="btn btn-primary btn-full" onclick="cloudPasswordAuth(document.getElementById('cloud-email').value.trim(), document.getElementById('cloud-password').value).catch(e => showToast(e.message))">Se connecter / créer mon compte</button>
+          <p style="font-size:12px;color:var(--text2);margin:12px 0 8px;line-height:1.5">Ou avec le lien reçu par e-mail :</p>
           <input type="text" id="cloud-code" class="form-input" inputmode="numeric" autocomplete="one-time-code" placeholder="Code à 6 chiffres reçu par e-mail" style="margin:8px 0">
           <button class="btn btn-secondary btn-full" onclick="cloudVerifyCode(document.getElementById('cloud-email').value.trim(), document.getElementById('cloud-code').value.trim()).catch(() => showToast('Code invalide ou expiré'))">Valider le code</button>
           <p style="font-size:12px;color:var(--text2);margin:12px 0 8px;line-height:1.5">Ou, dans l'e-mail reçu, appui long sur le lien de connexion → « Copier le lien », puis colle-le ici :</p>
@@ -5141,6 +5144,37 @@ async function cloudVerifyLink(link) {
     if (res.ok) break;
   }
   if (!res || !res.ok) throw new Error('Lien invalide');
+  const data = await res.json();
+  setCloudSession({
+    access_token: data.access_token,
+    refresh_token: data.refresh_token,
+    expires_at: Date.now() + (data.expires_in || 3600) * 1000,
+    email: data.user && data.user.email,
+    user_id: data.user && data.user.id,
+  });
+  showToast('Synchro cloud activée ☁️');
+  await cloudSyncInit();
+}
+
+// Connexion e-mail + mot de passe : essaie de se connecter,
+// et si le compte n'existe pas encore, le crée puis se connecte.
+// Évite les limites d'envoi d'e-mails du service gratuit.
+async function cloudPasswordAuth(email, password) {
+  if (!email || !password || password.length < 6) {
+    throw new Error('E-mail et mot de passe de 6 caractères minimum');
+  }
+  const call = (path) => fetch(SUPABASE_URL + path, {
+    method: 'POST',
+    headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  let res = await call('/auth/v1/token?grant_type=password');
+  if (!res.ok) {
+    const signup = await call('/auth/v1/signup');
+    if (!signup.ok) throw new Error('Connexion impossible, vérifie le mot de passe');
+    res = await call('/auth/v1/token?grant_type=password');
+    if (!res.ok) throw new Error('Compte créé, réessaie de te connecter');
+  }
   const data = await res.json();
   setCloudSession({
     access_token: data.access_token,
