@@ -1180,6 +1180,8 @@
         <div id="cloud-signin-box">
           <input type="email" id="cloud-email" class="form-input" placeholder="ton@email.fr" style="margin-bottom:8px">
           <button class="btn btn-primary btn-full" onclick="cloudSignIn(document.getElementById('cloud-email').value.trim()).catch(() => showToast('Envoi impossible, vérifie l\'e-mail'))">Recevoir mon lien de connexion</button>
+          <input type="text" id="cloud-code" class="form-input" inputmode="numeric" autocomplete="one-time-code" placeholder="Code à 6 chiffres reçu par e-mail" style="margin:8px 0">
+          <button class="btn btn-secondary btn-full" onclick="cloudVerifyCode(document.getElementById('cloud-email').value.trim(), document.getElementById('cloud-code').value.trim()).catch(() => showToast('Code invalide ou expiré'))">Valider le code</button>
         </div>
         <button class="btn btn-ghost btn-full" id="cloud-signout-btn" style="display:none" onclick="cloudSignOut()">Déconnecter la synchro</button>
       </div>
@@ -5092,6 +5094,28 @@ async function cloudSignIn(email) {
   });
   if (!res.ok) throw new Error('Envoi du lien impossible');
   showToast('Lien de connexion envoyé à ' + email + ' 📩');
+}
+
+// Validation du code à 6 chiffres reçu par e-mail
+// (indispensable sur iPhone : le lien magique s'ouvrirait dans Safari,
+// pas dans l'appli installée sur l'écran d'accueil)
+async function cloudVerifyCode(email, token) {
+  const res = await fetch(SUPABASE_URL + '/auth/v1/verify', {
+    method: 'POST',
+    headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ type: 'email', email, token }),
+  });
+  if (!res.ok) throw new Error('Code invalide');
+  const data = await res.json();
+  setCloudSession({
+    access_token: data.access_token,
+    refresh_token: data.refresh_token,
+    expires_at: Date.now() + (data.expires_in || 3600) * 1000,
+    email: data.user && data.user.email,
+    user_id: data.user && data.user.id,
+  });
+  showToast('Synchro cloud activée ☁️');
+  await cloudSyncInit();
 }
 
 function cloudSignOut() {
